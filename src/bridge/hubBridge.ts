@@ -200,6 +200,7 @@ let fallbackState: HubStateSnapshot = {
     syncUserSettings: true,
     syncKeybindings: true,
     syncSnippets: true,
+    isolateAgentRuntime: true,
     autoStampWindowAumid: true,
     hideChildTrayIcons: true,
     minimizeToTrayOnClose: true,

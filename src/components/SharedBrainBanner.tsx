@@ -14,6 +14,7 @@ import { SharedBrainTelemetry } from '../types/hub';
 
 interface SharedBrainBannerProps {
   brain: SharedBrainTelemetry;
+  isolateAgentRuntime?: boolean;
   onOpenSharedStorage: () => void;
   onOptimizeSqlite: () => void;
   onSyncWorkspaces: () => void;
@@ -21,6 +22,7 @@ interface SharedBrainBannerProps {
 
 export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
   brain,
+  isolateAgentRuntime = true,
   onOpenSharedStorage,
   onOptimizeSqlite,
   onSyncWorkspaces,
@@ -36,18 +38,28 @@ export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-sans font-semibold text-sm text-zinc-100">
-                Unified Agent Brain & Conversation Synchronizer
+                {isolateAgentRuntime
+                  ? 'Isolated Agent Runtimes · Shared Knowledge & Config'
+                  : 'Unified Agent Brain & Conversation Synchronizer'}
               </h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 shrink-0">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border shrink-0 ${
+                  isolateAgentRuntime
+                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                    : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                }`}
+              >
                 <CheckCircle2 className="w-2.5 h-2.5" />
-                ENFORCED
+                {isolateAgentRuntime ? 'AGENTS ISOLATED' : 'SHARED AGENTS'}
               </span>
             </div>
             <p
               className="text-[11px] text-zinc-400 font-mono mt-0.5 truncate max-w-lg"
               title={brain.appDataDir}
             >
-              Shared Root: {brain.appDataDir}
+              {isolateAgentRuntime
+                ? `Shared Knowledge/MCP/Skills: ${brain.appDataDir}`
+                : `Shared Root: ${brain.appDataDir}`}
             </p>
           </div>
         </div>

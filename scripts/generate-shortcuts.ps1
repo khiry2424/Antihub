@@ -33,6 +33,43 @@ foreach ($dir in @($ProfilesRoot, $IconsDir, $ShortcutsDir, $LaunchersDir, $Repo
     }
 }
 
+# Determine agent runtime isolation mode from hub-config.json (default: $true)
+$IsolateAgentRuntime = $true
+$HubConfigPath = Join-Path $ProfilesRoot "hub-config.json"
+if (Test-Path $HubConfigPath) {
+    try {
+        $cfgJson = Get-Content $HubConfigPath -Raw | ConvertFrom-Json
+        if ($null -ne $cfgJson.isolateAgentRuntime) {
+            $IsolateAgentRuntime = [bool]$cfgJson.isolateAgentRuntime
+        }
+    } catch {}
+}
+
+if ($IsolateAgentRuntime) {
+    try {
+        if ([Environment]::GetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", "User")) {
+            [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $null, "User")
+        }
+        if ($env:ANTIGRAVITY_APP_DATA_DIR) {
+            Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
+        }
+    } catch {}
+    foreach ($sub in @("knowledge", "implicit", "mcp", "plugin_data")) {
+        $subPath = Join-Path $SharedAppDataDir $sub
+        if (-not (Test-Path $subPath)) {
+            New-Item -ItemType Directory -Path $subPath -Force | Out-Null
+        }
+    }
+}
+
+function Remove-JunctionSafely([string]$link) {
+    if (-not (Test-Path $link)) { return }
+    $item = Get-Item $link -Force
+    if ($item.Attributes -match "ReparsePoint") {
+        cmd /c rmdir "$link" | Out-Null
+    }
+}
+
 function Ensure-DirectoryJunction([string]$link, [string]$target) {
     if (-not (Test-Path $target)) { return }
     if (Test-Path $link) {
@@ -44,6 +81,9 @@ function Ensure-DirectoryJunction([string]$link, [string]$target) {
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     cmd /c mklink /J "$link" "$target" | Out-Null
 }
+
+$SharedAppDataSubfolders = @("knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib")
+$IsolatedRuntimeSubfolders = @("conversations", "brain", "daemon", "presence", "scratch", "cache")
 
 $RealConfig = "$RealUserProfile\.gemini\config"
 $BaseAntigravity = "$env:APPDATA\Antigravity"
@@ -60,6 +100,7 @@ for ($i = 1; $i -le 3; $i++) {
     $homeDir = Join-Path $accDir "Home"
     $geminiDir = Join-Path $homeDir ".gemini"
     $cacheDir = Join-Path $geminiDir "cache"
+    $accountAppDataDir = Join-Path $geminiDir "antigravity"
 
     foreach ($d in @($accDir, $userDir, $globalDir, $homeDir, $geminiDir, $cacheDir)) {
         if (-not (Test-Path $d)) {
@@ -73,8 +114,32 @@ for ($i = 1; $i -le 3; $i++) {
         [System.IO.File]::WriteAllText($markerPath, [DateTime]::UtcNow.ToString("o"), (New-Object System.Text.UTF8Encoding($false)))
     }
 
-    # 1. NTFS Junction for Shared Brain (.gemini/antigravity)
-    Ensure-DirectoryJunction (Join-Path $geminiDir "antigravity") $SharedAppDataDir
+    # 1. Agent Runtime (.gemini/antigravity): isolate active agents/conversations per account while sharing knowledge/mcp/plugins
+    if ($IsolateAgentRuntime) {
+        Remove-JunctionSafely $accountAppDataDir
+        if (-not (Test-Path $accountAppDataDir)) {
+            New-Item -ItemType Directory -Path $accountAppDataDir -Force | Out-Null
+        }
+        foreach ($isoSub in $IsolatedRuntimeSubfolders) {
+            $isoPath = Join-Path $accountAppDataDir $isoSub
+            if (-not (Test-Path $isoPath)) {
+                New-Item -ItemType Directory -Path $isoPath -Force | Out-Null
+            }
+        }
+        $srcState = Join-Path $SharedAppDataDir "antigravity_state.pbtxt"
+        $dstState = Join-Path $accountAppDataDir "antigravity_state.pbtxt"
+        if ((Test-Path $srcState) -and (-not (Test-Path $dstState))) {
+            Copy-Item $srcState $dstState -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($sharedSub in $SharedAppDataSubfolders) {
+            $srcSub = Join-Path $SharedAppDataDir $sharedSub
+            if (Test-Path $srcSub) {
+                Ensure-DirectoryJunction (Join-Path $accountAppDataDir $sharedSub) $srcSub
+            }
+        }
+    } else {
+        Ensure-DirectoryJunction $accountAppDataDir $SharedAppDataDir
+    }
 
     # 2. NTFS Junction for Shared Config & Projects (.gemini/config)
     if (Test-Path $RealConfig) {
@@ -673,6 +738,51 @@ namespace AccountLauncher$id
             return sb.ToString();
         }
 
+        private static readonly string[] SharedSubfolders = new[] { "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
+        private static readonly string[] IsolatedSubfolders = new[] { "conversations", "brain", "daemon", "presence", "scratch", "cache" };
+
+        private static bool ShouldIsolateAgentRuntime(string profileDir)
+        {
+            try
+            {
+                string profilesRoot = Path.GetDirectoryName(profileDir);
+                if (string.IsNullOrEmpty(profilesRoot)) return true;
+                string cfgPath = Path.Combine(profilesRoot, "hub-config.json");
+                if (!File.Exists(cfgPath)) return true;
+                string raw = File.ReadAllText(cfgPath);
+                if (Regex.IsMatch(raw, "\"isolateAgentRuntime\"\\s*:\\s*false", RegexOptions.IgnoreCase))
+                    return false;
+            }
+            catch { }
+            return true;
+        }
+
+        private static void RemoveJunctionSafely(string linkPath)
+        {
+            if (!IsSafePath(linkPath) || !Directory.Exists(linkPath)) return;
+            try
+            {
+                string fullLink = Path.GetFullPath(linkPath);
+                var di = new DirectoryInfo(fullLink);
+                if ((di.Attributes & FileAttributes.ReparsePoint) == 0) return;
+                try
+                {
+                    Directory.Delete(fullLink, false);
+                }
+                catch
+                {
+                    var psi = new ProcessStartInfo("cmd.exe", "/d /c rmdir \"" + fullLink + "\"");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    using (Process p = Process.Start(psi))
+                    {
+                        if (p != null) p.WaitForExit(3000);
+                    }
+                }
+            }
+            catch { }
+        }
+
         private static void EnsureDirectoryJunction(string linkPath, string targetPath)
         {
             if (!IsSafePath(linkPath) || !IsSafePath(targetPath) || !Directory.Exists(targetPath)) return;
@@ -707,7 +817,7 @@ namespace AccountLauncher$id
             return content;
         }
 
-        private static void SyncState(string profileDir, string homeDir, string sharedAppData)
+        private static void SyncState(string profileDir, string homeDir, string sharedAppData, bool isolateRuntime)
         {
             try
             {
@@ -721,11 +831,39 @@ namespace AccountLauncher$id
                 }
                 string realConfig = Path.Combine(userProfile, ".gemini", "config");
                 string geminiDir = Path.Combine(homeDir, ".gemini");
+                string accountAppDataDir = Path.Combine(geminiDir, "antigravity");
                 string mainAntigravity = Path.Combine(appData, "Antigravity");
                 string mainWs = Path.Combine(mainAntigravity, "User", "workspaceStorage");
                 string mainSnippets = Path.Combine(mainAntigravity, "User", "snippets");
 
-                EnsureDirectoryJunction(Path.Combine(geminiDir, "antigravity"), sharedAppData);
+                if (isolateRuntime)
+                {
+                    RemoveJunctionSafely(accountAppDataDir);
+                    Directory.CreateDirectory(accountAppDataDir);
+                    foreach (string isoSub in IsolatedSubfolders)
+                    {
+                        Directory.CreateDirectory(Path.Combine(accountAppDataDir, isoSub));
+                    }
+                    string srcState = Path.Combine(sharedAppData, "antigravity_state.pbtxt");
+                    string dstState = Path.Combine(accountAppDataDir, "antigravity_state.pbtxt");
+                    if (File.Exists(srcState) && !File.Exists(dstState))
+                    {
+                        try { File.Copy(srcState, dstState, false); } catch { }
+                    }
+                    foreach (string sharedSub in SharedSubfolders)
+                    {
+                        string srcSub = Path.Combine(sharedAppData, sharedSub);
+                        if (Directory.Exists(srcSub))
+                        {
+                            EnsureDirectoryJunction(Path.Combine(accountAppDataDir, sharedSub), srcSub);
+                        }
+                    }
+                }
+                else
+                {
+                    EnsureDirectoryJunction(accountAppDataDir, sharedAppData);
+                }
+
                 if (Directory.Exists(realConfig)) EnsureDirectoryJunction(Path.Combine(geminiDir, "config"), realConfig);
                 if (Directory.Exists(mainWs)) EnsureDirectoryJunction(Path.Combine(profileDir, "User", "workspaceStorage"), mainWs);
                 if (Directory.Exists(mainSnippets)) EnsureDirectoryJunction(Path.Combine(profileDir, "User", "snippets"), mainSnippets);
@@ -760,11 +898,13 @@ namespace AccountLauncher$id
             SetCurrentProcessExplicitAppUserModelID("$($acc.Aumid)");
             string profileDir = @"$profilePath";
             string homeDir = Path.Combine(profileDir, "Home");
-            string cacheDir = Path.Combine(homeDir, ".gemini", "cache");
+            string geminiDir = Path.Combine(homeDir, ".gemini");
+            string cacheDir = Path.Combine(geminiDir, "cache");
             Directory.CreateDirectory(cacheDir);
             try { File.WriteAllText(Path.Combine(cacheDir, "antigravity-keyring-unavailable"), DateTime.UtcNow.ToString("o"), new System.Text.UTF8Encoding(false)); } catch { }
 
-            SyncState(profileDir, homeDir, @"$SharedAppDataDir");
+            bool isolateRuntime = ShouldIsolateAgentRuntime(profileDir);
+            SyncState(profileDir, homeDir, @"$SharedAppDataDir", isolateRuntime);
 
             string antigravityExe = @"$AntigravityExe";
             var argList = new System.Collections.Generic.List<string>();
@@ -780,7 +920,7 @@ namespace AccountLauncher$id
             psi.EnvironmentVariables["SSH_TTY"] = "/dev/pts/0";
             psi.EnvironmentVariables["USERPROFILE"] = homeDir;
             psi.EnvironmentVariables["HOME"] = homeDir;
-            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = @"$SharedAppDataDir";
+            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = isolateRuntime ? Path.Combine(geminiDir, "antigravity") : @"$SharedAppDataDir";
             psi.EnvironmentVariables["ANTIGRAVITY_ACCOUNT_ID"] = "$id";
             psi.EnvironmentVariables["ANTIGRAVITY_AUMID"] = "$($acc.Aumid)";
 
@@ -796,7 +936,7 @@ namespace AccountLauncher$id
         $launcherExe,
         "",
         $profilePath,
-        "Google Antigravity - Account $id ($($acc.Label)) [Isolated Auth + Shared Brain]",
+        "Google Antigravity - Account $id ($($acc.Label)) [Isolated Auth & Agents + Shared Knowledge]",
         $icoPath,
         $acc.Aumid,
         "Antigravity Account $id ($($acc.Label))"
@@ -820,15 +960,18 @@ namespace AccountLauncher$id
 
 # 3b. Create Start Menu (& optional Desktop) shortcut for Antigravity Hub itself (enables Pin to Start)
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$hubExe = Join-Path $repoRoot "release\AntigravityHub.exe"
-if (-not (Test-Path $hubExe)) {
-    $hubExe = Join-Path (Split-Path -Parent $repoRoot) "release\AntigravityHub.exe"
-}
-$hubIcon = Join-Path $repoRoot "assets\icons\AntigravityHub.ico"
-if (-not (Test-Path $hubIcon)) {
-    $hubIcon = Join-Path $IconsDir "AntigravityHub.ico"
-}
-if (Test-Path $hubExe) {
+$hubCandidates = @(
+    (Join-Path $repoRoot "AntigravityHub.exe"),
+    (Join-Path $repoRoot "release\AntigravityHub.exe"),
+    (Join-Path (Split-Path -Parent $repoRoot) "release\AntigravityHub.exe")
+)
+$hubExe = $hubCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+$hubIconCandidates = @(
+    (Join-Path $repoRoot "assets\icons\AntigravityHub.ico"),
+    (Join-Path $IconsDir "AntigravityHub.ico")
+)
+$hubIcon = $hubIconCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($hubExe -and (Test-Path $hubExe)) {
     $hubShortcutName = "Antigravity Hub.lnk"
     $hubShortcutPath = Join-Path $ShortcutsDir $hubShortcutName
     [AntigravityShortcutBuilder.Builder]::CreateAumidShortcut(
@@ -837,7 +980,7 @@ if (Test-Path $hubExe) {
         "",
         (Split-Path -Parent $hubExe),
         "Antigravity Multi-Account Hub Dashboard",
-        $(if (Test-Path $hubIcon) { $hubIcon } else { $hubExe }),
+        $(if ($hubIcon -and (Test-Path $hubIcon)) { $hubIcon } else { $hubExe }),
         "Antigravity.MultiAccount.Hub",
         "Antigravity Hub"
     )
@@ -859,10 +1002,16 @@ if (Test-Path $hubExe) {
     }
 }
 
-# 4. Persist User-Level Environment Variable ANTIGRAVITY_APP_DATA_DIR so even direct shortcut launches share the brain
-[Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $SharedAppDataDir, "User")
-$env:ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir
-Write-Host "[+] Enforced ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir" -ForegroundColor Green
+# 4. Isolate vs Legacy User-Level Environment Variable ANTIGRAVITY_APP_DATA_DIR
+if ($IsolateAgentRuntime) {
+    [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $null, "User")
+    Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
+    Write-Host "[+] Cleared global ANTIGRAVITY_APP_DATA_DIR (per-account agent isolation active)" -ForegroundColor Green
+} else {
+    [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $SharedAppDataDir, "User")
+    $env:ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir
+    Write-Host "[+] Enforced ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir" -ForegroundColor Green
+}
 
 $smFolder = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Antigravity Hub" } else { $null }
 if ($smFolder) {

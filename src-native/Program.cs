@@ -229,6 +229,7 @@ namespace AntigravityHub
         [JsonPropertyName("syncUserSettings")] public bool SyncUserSettings { get; set; } = true;
         [JsonPropertyName("syncKeybindings")] public bool SyncKeybindings { get; set; } = true;
         [JsonPropertyName("syncSnippets")] public bool SyncSnippets { get; set; } = true;
+        [JsonPropertyName("isolateAgentRuntime")] public bool IsolateAgentRuntime { get; set; } = true;
         [JsonPropertyName("autoStampWindowAumid")] public bool AutoStampWindowAumid { get; set; } = true;
         [JsonPropertyName("hideChildTrayIcons")] public bool HideChildTrayIcons { get; set; } = true;
         [JsonPropertyName("minimizeToTrayOnClose")] public bool MinimizeToTrayOnClose { get; set; } = true;
@@ -457,6 +458,7 @@ namespace AntigravityHub
                 SyncUserSettings = true,
                 SyncKeybindings = true,
                 SyncSnippets = true,
+                IsolateAgentRuntime = true,
                 AutoStampWindowAumid = true,
                 MinimizeToTrayOnClose = true,
                 PollIntervalMs = 1500,
@@ -483,6 +485,44 @@ namespace AntigravityHub
                 Directory.CreateDirectory(Path.GetDirectoryName(_configFilePath)!);
                 File.WriteAllText(_configFilePath, JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true }));
                 EnsureDirectoriesAndEnv(force: true);
+            }
+            catch { }
+        }
+
+        private static readonly string[] SharedAppDataSubfolders = { "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
+        private static readonly string[] IsolatedAgentRuntimeSubfolders = { "conversations", "brain", "daemon", "presence", "scratch", "cache" };
+
+        public static void RemoveJunctionSafely(string linkPath)
+        {
+            if (!IsSafeWindowsPath(linkPath) || !Directory.Exists(linkPath))
+                return;
+
+            try
+            {
+                string fullLink = Path.GetFullPath(linkPath);
+                var di = new DirectoryInfo(fullLink);
+                if ((di.Attributes & FileAttributes.ReparsePoint) == 0)
+                    return;
+
+                // Non-recursive delete removes only the NTFS junction reparse point, never target contents.
+                try
+                {
+                    Directory.Delete(fullLink, false);
+                }
+                catch
+                {
+                    var psi = new ProcessStartInfo("cmd.exe")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    };
+                    psi.ArgumentList.Add("/d");
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add("rmdir");
+                    psi.ArgumentList.Add(fullLink);
+                    using var p = Process.Start(psi);
+                    p?.WaitForExit(3000);
+                }
             }
             catch { }
         }
@@ -541,8 +581,29 @@ namespace AntigravityHub
             {
                 Directory.CreateDirectory(_config.SharedAppDataDir);
                 Directory.CreateDirectory(_config.ProfilesRootDir);
-                Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", _config.SharedAppDataDir, EnvironmentVariableTarget.Process);
-                Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", _config.SharedAppDataDir, EnvironmentVariableTarget.User);
+
+                if (_config.IsolateAgentRuntime)
+                {
+                    // Prevent any launched Antigravity or language_server from inheriting a global shared app-data override
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", EnvironmentVariableTarget.Process)))
+                            Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", null, EnvironmentVariableTarget.Process);
+                        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", EnvironmentVariableTarget.User)))
+                            Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", null, EnvironmentVariableTarget.User);
+                    }
+                    catch { }
+
+                    foreach (string sub in new[] { "knowledge", "implicit", "mcp", "plugin_data" })
+                    {
+                        Directory.CreateDirectory(Path.Combine(_config.SharedAppDataDir, sub));
+                    }
+                }
+                else
+                {
+                    Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", _config.SharedAppDataDir, EnvironmentVariableTarget.Process);
+                    Environment.SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", _config.SharedAppDataDir, EnvironmentVariableTarget.User);
+                }
 
                 string realUserProfile = GetRealUserProfile();
                 string realGemini = Path.Combine(realUserProfile, ".gemini");
@@ -559,6 +620,7 @@ namespace AntigravityHub
                     string geminiDir = Path.Combine(homeDir, ".gemini");
                     string cacheDir = Path.Combine(geminiDir, "cache");
                     string targetUser = Path.Combine(accDir, "User");
+                    string accountAppDataDir = Path.Combine(geminiDir, "antigravity");
 
                     Directory.CreateDirectory(accDir);
                     Directory.CreateDirectory(targetUser);
@@ -571,8 +633,38 @@ namespace AntigravityHub
                         File.WriteAllText(markerPath, DateTime.UtcNow.ToString("o"));
                     }
 
-                    // 1. Shared Brain NTFS Junction (.gemini/antigravity)
-                    EnsureDirectoryJunction(Path.Combine(geminiDir, "antigravity"), _config.SharedAppDataDir);
+                    // 1. Agent Runtime (.gemini/antigravity): isolate active agents/conversations/swarms per account while sharing knowledge/mcp/plugins
+                    if (_config.IsolateAgentRuntime)
+                    {
+                        RemoveJunctionSafely(accountAppDataDir);
+                        Directory.CreateDirectory(accountAppDataDir);
+
+                        foreach (string isoSub in IsolatedAgentRuntimeSubfolders)
+                        {
+                            Directory.CreateDirectory(Path.Combine(accountAppDataDir, isoSub));
+                        }
+
+                        // Seed onboarding state once so isolated accounts preserve completed NUX/onboarding flags
+                        string srcState = Path.Combine(_config.SharedAppDataDir, "antigravity_state.pbtxt");
+                        string dstState = Path.Combine(accountAppDataDir, "antigravity_state.pbtxt");
+                        if (!File.Exists(dstState) && File.Exists(srcState))
+                        {
+                            try { File.Copy(srcState, dstState, overwrite: false); } catch { }
+                        }
+
+                        foreach (string sharedSub in SharedAppDataSubfolders)
+                        {
+                            string srcSub = Path.Combine(_config.SharedAppDataDir, sharedSub);
+                            if (Directory.Exists(srcSub))
+                            {
+                                EnsureDirectoryJunction(Path.Combine(accountAppDataDir, sharedSub), srcSub);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        EnsureDirectoryJunction(accountAppDataDir, _config.SharedAppDataDir);
+                    }
 
                     // 2. Shared Config & Projects NTFS Junction (.gemini/config)
                     if (Directory.Exists(realConfig))
@@ -713,36 +805,71 @@ namespace AntigravityHub
                 return _cachedBrainTelemetry;
             }
 
-            string dbPath = Path.Combine(_config.SharedAppDataDir, "conversation_summaries.db");
-            string walPath = dbPath + "-wal";
-            bool dbExists = File.Exists(dbPath);
-            double dbSizeMb = dbExists ? new FileInfo(dbPath).Length / (1024.0 * 1024.0) : 0.0;
-            double walSizeKb = File.Exists(walPath) ? new FileInfo(walPath).Length / 1024.0 : 0.0;
-            bool isLocked = CheckSqliteWriteLock(dbPath);
+            bool isolated = _config.IsolateAgentRuntime;
+            var dirsToInspect = new List<string>();
+            if (isolated)
+            {
+                for (int i = 1; i <= 3; i++)
+                {
+                    string accApp = Path.Combine(_config.ProfilesRootDir, $"Account{i}", "Home", ".gemini", "antigravity");
+                    if (Directory.Exists(accApp))
+                        dirsToInspect.Add(accApp);
+                }
+            }
+            if (dirsToInspect.Count == 0)
+            {
+                dirsToInspect.Add(_config.SharedAppDataDir);
+            }
 
+            double totalDbMb = 0.0;
+            double totalWalKb = 0.0;
+            bool anyDbExists = false;
+            bool anyLocked = false;
             int convCount = 0;
-            string convDir = Path.Combine(_config.SharedAppDataDir, "conversations");
-            if (Directory.Exists(convDir))
-                convCount = Directory.GetFileSystemEntries(convDir).Length;
-
             int brainCount = 0;
-            string brainDir = Path.Combine(_config.SharedAppDataDir, "brain");
-            if (Directory.Exists(brainDir))
-                brainCount = Directory.GetDirectories(brainDir).Length;
+            DateTime latestWrite = DateTime.MinValue;
+            string primaryDbPath = Path.Combine(_config.SharedAppDataDir, "conversation_summaries.db");
+
+            foreach (string root in dirsToInspect)
+            {
+                string dbPath = Path.Combine(root, "conversation_summaries.db");
+                string walPath = dbPath + "-wal";
+                if (File.Exists(dbPath))
+                {
+                    if (!anyDbExists) primaryDbPath = dbPath;
+                    anyDbExists = true;
+                    totalDbMb += new FileInfo(dbPath).Length / (1024.0 * 1024.0);
+                    DateTime mtime = File.GetLastWriteTimeUtc(dbPath);
+                    if (mtime > latestWrite) latestWrite = mtime;
+                    if (CheckSqliteWriteLock(dbPath)) anyLocked = true;
+                }
+                if (File.Exists(walPath))
+                {
+                    totalWalKb += new FileInfo(walPath).Length / 1024.0;
+                }
+
+                string convDir = Path.Combine(root, "conversations");
+                if (Directory.Exists(convDir))
+                    convCount += Directory.GetFileSystemEntries(convDir).Length;
+
+                string brainDir = Path.Combine(root, "brain");
+                if (Directory.Exists(brainDir))
+                    brainCount += Directory.GetDirectories(brainDir).Length;
+            }
 
             var brain = new SharedBrainTelemetryDto
             {
                 AppDataDir = _config.SharedAppDataDir,
-                DbPath = dbPath,
-                DbExists = dbExists,
-                DbSizeMb = Math.Round(dbSizeMb, 2),
+                DbPath = primaryDbPath,
+                DbExists = anyDbExists,
+                DbSizeMb = Math.Round(totalDbMb, 2),
                 WalModeActive = true,
-                WalSizeKb = Math.Round(walSizeKb, 1),
-                IsLocked = isLocked,
+                WalSizeKb = Math.Round(totalWalKb, 1),
+                IsLocked = anyLocked,
                 LockHolderPid = null,
                 ConversationCount = convCount,
                 BrainFolderCount = brainCount,
-                LastModifiedIso = dbExists ? File.GetLastWriteTimeUtc(dbPath).ToString("O") : nowUtc.ToString("O")
+                LastModifiedIso = latestWrite > DateTime.MinValue ? latestWrite.ToString("O") : nowUtc.ToString("O")
             };
 
             _cachedBrainTelemetry = brain;
@@ -1202,8 +1329,10 @@ namespace AntigravityHub
             psi.EnvironmentVariables["USERPROFILE"] = accountHome;
             psi.EnvironmentVariables["HOME"] = accountHome;
 
-            // Strictly enforce shared ANTIGRAVITY_APP_DATA_DIR
-            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = _config.SharedAppDataDir;
+            // Isolate runtime agent/conversation/swarm state per account when enabled; otherwise fall back to shared root
+            string accountAppDataDir = Path.Combine(accountHome, ".gemini", "antigravity");
+            string effectiveAppDataDir = _config.IsolateAgentRuntime ? accountAppDataDir : _config.SharedAppDataDir;
+            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = effectiveAppDataDir;
             psi.EnvironmentVariables["ANTIGRAVITY_ACCOUNT_ID"] = accountId.ToString();
             psi.EnvironmentVariables["ANTIGRAVITY_AUMID"] = $"Antigravity.Account.{accountId}";
 
@@ -1229,7 +1358,10 @@ namespace AntigravityHub
                     }
                 });
 
-                return (true, $"Launched Account {accountId} ({label}) [PID {proc?.Id}] with shared .gemini/antigravity brain");
+                string modeDesc = _config.IsolateAgentRuntime
+                    ? "isolated agents/conversations + shared knowledge/config"
+                    : "shared .gemini/antigravity brain";
+                return (true, $"Launched Account {accountId} ({label}) [PID {proc?.Id}] with {modeDesc}");
             }
             catch (Exception ex)
             {
@@ -1646,13 +1778,33 @@ namespace AntigravityHub
 
         public (bool Ok, string Message) OptimizeSqliteWal()
         {
-            string dbPath = Path.Combine(_config.SharedAppDataDir, "conversation_summaries.db");
-            if (!File.Exists(dbPath))
+            if (_config.IsolateAgentRuntime)
+            {
+                int dbCount = 0;
+                int activeLocks = 0;
+                double totalMb = 0.0;
+                for (int i = 1; i <= 3; i++)
+                {
+                    string dbPath = Path.Combine(_config.ProfilesRootDir, $"Account{i}", "Home", ".gemini", "antigravity", "conversation_summaries.db");
+                    if (File.Exists(dbPath))
+                    {
+                        dbCount++;
+                        totalMb += new FileInfo(dbPath).Length / (1024.0 * 1024.0);
+                        if (CheckSqliteWriteLock(dbPath)) activeLocks++;
+                    }
+                }
+                return (true, dbCount == 0
+                    ? $"Isolated per-account agent storage ready (shared knowledge at {_config.SharedAppDataDir})"
+                    : $"Isolated SQLite DBs verified ({dbCount} account DBs, {totalMb:F2} MB total, {activeLocks} active locks — zero cross-account contention)");
+            }
+
+            string sharedDbPath = Path.Combine(_config.SharedAppDataDir, "conversation_summaries.db");
+            if (!File.Exists(sharedDbPath))
             {
                 return (true, $"Shared brain directory ready at {_config.SharedAppDataDir}");
             }
-            bool locked = CheckSqliteWriteLock(dbPath);
-            double mb = new FileInfo(dbPath).Length / (1024.0 * 1024.0);
+            bool locked = CheckSqliteWriteLock(sharedDbPath);
+            double mb = new FileInfo(sharedDbPath).Length / (1024.0 * 1024.0);
             return (true, locked
                 ? $"SQLite conversation_summaries.db ({mb:F2} MB) is actively in use — WAL concurrent reader mode active"
                 : $"SQLite conversation_summaries.db ({mb:F2} MB) verified unlocked & ready for multi-account access");

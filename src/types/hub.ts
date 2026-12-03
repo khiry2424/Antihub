@@ -46,6 +46,7 @@ export interface HubConfig {
   syncUserSettings: boolean;
   syncKeybindings: boolean;
   syncSnippets: boolean;
+  isolateAgentRuntime: boolean;
   autoStampWindowAumid: boolean;
   hideChildTrayIcons: boolean;
   minimizeToTrayOnClose: boolean;

@@ -422,6 +422,7 @@ export const App: React.FC = () => {
         {/* BOTTOM SECTION 1: Unified Agent Brain & Conversation Synchronizer */}
         <SharedBrainBanner
           brain={snapshot.brain}
+          isolateAgentRuntime={snapshot.config.isolateAgentRuntime ?? true}
           onOpenSharedStorage={handleOpenSharedStorage}
           onOptimizeSqlite={handleOptimizeSqlite}
           onSyncWorkspaces={handleSyncWorkspaces}

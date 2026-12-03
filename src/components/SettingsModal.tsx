@@ -141,10 +141,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
 
             <PathField
-              label="Shared Brain & Conversation Directory (ANTIGRAVITY_APP_DATA_DIR)"
+              label="Shared Knowledge & Config Root (knowledge, mcp, plugins)"
               value={draft.sharedAppDataDir}
               mode="folder"
-              dialogTitle="Select Shared Brain Directory"
+              dialogTitle="Select Shared Knowledge & Config Root"
               onChange={(val) => setDraft({ ...draft, sharedAppDataDir: val })}
             />
 
@@ -227,6 +227,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="rounded border-zinc-700 text-sky-500 focus:ring-0"
                 />
                 <span className="text-zinc-300">Minimize to Tray on close [X]</span>
+              </label>
+
+              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-emerald-500/20 cursor-pointer sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={draft.isolateAgentRuntime ?? true}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      isolateAgentRuntime: e.target.checked,
+                    })
+                  }
+                  className="rounded border-zinc-700 text-emerald-500 focus:ring-0"
+                />
+                <span className="text-zinc-200">
+                  Isolate agents, subagents & conversations per account (Recommended — prevents cross-account quota drain while keeping files, skills & knowledge shared)
+                </span>
               </label>
 
               <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer sm:col-span-2">
