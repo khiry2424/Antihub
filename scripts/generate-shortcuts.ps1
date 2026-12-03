@@ -54,7 +54,7 @@ if ($IsolateAgentRuntime) {
             Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
         }
     } catch {}
-    foreach ($sub in @("knowledge", "implicit", "mcp", "plugin_data")) {
+    foreach ($sub in @("conversations", "brain", "presence", "knowledge", "implicit", "mcp", "plugin_data")) {
         $subPath = Join-Path $SharedAppDataDir $sub
         if (-not (Test-Path $subPath)) {
             New-Item -ItemType Directory -Path $subPath -Force | Out-Null
@@ -70,6 +70,21 @@ function Remove-JunctionSafely([string]$link) {
     }
 }
 
+function Merge-MissingDirectoryContents([string]$sourceDir, [string]$targetDir) {
+    if (-not (Test-Path $sourceDir) -or -not (Test-Path $targetDir)) { return }
+    $item = Get-Item $sourceDir -Force
+    if ($item.Attributes -match "ReparsePoint") { return }
+    Get-ChildItem -Path $sourceDir -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($sourceDir.Length).TrimStart('\')
+        $dest = Join-Path $targetDir $rel
+        $destParent = Split-Path -Parent $dest
+        if (-not (Test-Path $destParent)) { New-Item -ItemType Directory -Path $destParent -Force | Out-Null }
+        if (-not (Test-Path $dest)) {
+            Copy-Item $_.FullName $dest -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Ensure-DirectoryJunction([string]$link, [string]$target) {
     if (-not (Test-Path $target)) { return }
     if (Test-Path $link) {
@@ -82,8 +97,8 @@ function Ensure-DirectoryJunction([string]$link, [string]$target) {
     cmd /c mklink /J "$link" "$target" | Out-Null
 }
 
-$SharedAppDataSubfolders = @("knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib")
-$IsolatedRuntimeSubfolders = @("conversations", "brain", "daemon", "presence", "scratch", "cache")
+$SharedAppDataSubfolders = @("conversations", "brain", "presence", "annotations", "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib")
+$IsolatedRuntimeSubfolders = @("daemon", "scratch", "cache")
 
 $RealConfig = "$RealUserProfile\.gemini\config"
 $BaseAntigravity = "$env:APPDATA\Antigravity"
@@ -114,7 +129,7 @@ for ($i = 1; $i -le 3; $i++) {
         [System.IO.File]::WriteAllText($markerPath, [DateTime]::UtcNow.ToString("o"), (New-Object System.Text.UTF8Encoding($false)))
     }
 
-    # 1. Agent Runtime (.gemini/antigravity): isolate active agents/conversations per account while sharing knowledge/mcp/plugins
+    # 1. Shared Chats/Brain/Skills + Isolated Daemon/OAuth + Subagent Guard
     if ($IsolateAgentRuntime) {
         Remove-JunctionSafely $accountAppDataDir
         if (-not (Test-Path $accountAppDataDir)) {
@@ -126,15 +141,19 @@ for ($i = 1; $i -le 3; $i++) {
                 New-Item -ItemType Directory -Path $isoPath -Force | Out-Null
             }
         }
-        $srcState = Join-Path $SharedAppDataDir "antigravity_state.pbtxt"
-        $dstState = Join-Path $accountAppDataDir "antigravity_state.pbtxt"
-        if ((Test-Path $srcState) -and (-not (Test-Path $dstState))) {
-            Copy-Item $srcState $dstState -Force -ErrorAction SilentlyContinue
+        foreach ($seedName in @("antigravity_state.pbtxt", "conversation_summaries.db", "agyhub_summaries_proto.pb")) {
+            $srcSeed = Join-Path $SharedAppDataDir $seedName
+            $dstSeed = Join-Path $accountAppDataDir $seedName
+            if ((Test-Path $srcSeed) -and (-not (Test-Path $dstSeed))) {
+                Copy-Item $srcSeed $dstSeed -Force -ErrorAction SilentlyContinue
+            }
         }
         foreach ($sharedSub in $SharedAppDataSubfolders) {
             $srcSub = Join-Path $SharedAppDataDir $sharedSub
             if (Test-Path $srcSub) {
-                Ensure-DirectoryJunction (Join-Path $accountAppDataDir $sharedSub) $srcSub
+                $dstSub = Join-Path $accountAppDataDir $sharedSub
+                Merge-MissingDirectoryContents $dstSub $srcSub
+                Ensure-DirectoryJunction $dstSub $srcSub
             }
         }
     } else {
@@ -738,8 +757,85 @@ namespace AccountLauncher$id
             return sb.ToString();
         }
 
-        private static readonly string[] SharedSubfolders = new[] { "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
-        private static readonly string[] IsolatedSubfolders = new[] { "conversations", "brain", "daemon", "presence", "scratch", "cache" };
+        private static readonly string[] SharedSubfolders = new[] { "conversations", "brain", "presence", "annotations", "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
+        private static readonly string[] IsolatedSubfolders = new[] { "daemon", "scratch", "cache" };
+
+        private static bool IsPresenceFileLocked(string lockPath)
+        {
+            if (!File.Exists(lockPath)) return false;
+            try
+            {
+                using (var fs = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    return false;
+                }
+            }
+            catch (IOException) { return true; }
+            catch { return false; }
+        }
+
+        private static void SanitizeOrphanedSubagents(string sharedAppData)
+        {
+            try
+            {
+                string brainRoot = Path.Combine(sharedAppData, "brain");
+                if (!Directory.Exists(brainRoot)) return;
+                string presenceRoot = Path.Combine(sharedAppData, "presence");
+
+                foreach (string convDir in Directory.EnumerateDirectories(brainRoot))
+                {
+                    string subDir = Path.Combine(convDir, ".system_generated", "subagents");
+                    if (!Directory.Exists(subDir)) continue;
+
+                    string convId = Path.GetFileName(convDir);
+                    if (IsPresenceFileLocked(Path.Combine(presenceRoot, convId + ".lock")))
+                        continue;
+
+                    foreach (string jsonFile in Directory.EnumerateFiles(subDir, "*.json"))
+                    {
+                        try
+                        {
+                            string raw = File.ReadAllText(jsonFile);
+                            if (raw.IndexOf("SUBAGENT_STATE_ALIVE", StringComparison.Ordinal) >= 0 ||
+                                raw.IndexOf("SUBAGENT_STATE_WAITING", StringComparison.Ordinal) >= 0 ||
+                                raw.IndexOf("SUBAGENT_STATE_PAUSED", StringComparison.Ordinal) >= 0)
+                            {
+                                string updated = Regex.Replace(raw, @"SUBAGENT_STATE_(ALIVE|WAITING|PAUSED)", "SUBAGENT_STATE_KILLED");
+                                File.WriteAllText(jsonFile, updated, new System.Text.UTF8Encoding(false));
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void MergeMissingDirectoryContents(string sourceDir, string targetDir)
+        {
+            if (!Directory.Exists(sourceDir) || !Directory.Exists(targetDir)) return;
+            try
+            {
+                var di = new DirectoryInfo(sourceDir);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return;
+
+                foreach (string dirPath in Directory.GetDirectories(sourceDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = dirPath.Substring(sourceDir.Length).TrimStart('\\');
+                    Directory.CreateDirectory(Path.Combine(targetDir, rel));
+                }
+                foreach (string filePath in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = filePath.Substring(sourceDir.Length).TrimStart('\\');
+                    string destPath = Path.Combine(targetDir, rel);
+                    if (!File.Exists(destPath))
+                    {
+                        try { File.Copy(filePath, destPath, false); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
 
         private static bool ShouldIsolateAgentRuntime(string profileDir)
         {
@@ -844,20 +940,26 @@ namespace AccountLauncher$id
                     {
                         Directory.CreateDirectory(Path.Combine(accountAppDataDir, isoSub));
                     }
-                    string srcState = Path.Combine(sharedAppData, "antigravity_state.pbtxt");
-                    string dstState = Path.Combine(accountAppDataDir, "antigravity_state.pbtxt");
-                    if (File.Exists(srcState) && !File.Exists(dstState))
+                    foreach (string seedName in new[] { "antigravity_state.pbtxt", "conversation_summaries.db", "agyhub_summaries_proto.pb" })
                     {
-                        try { File.Copy(srcState, dstState, false); } catch { }
+                        string srcSeed = Path.Combine(sharedAppData, seedName);
+                        string dstSeed = Path.Combine(accountAppDataDir, seedName);
+                        if (File.Exists(srcSeed) && !File.Exists(dstSeed))
+                        {
+                            try { File.Copy(srcSeed, dstSeed, false); } catch { }
+                        }
                     }
                     foreach (string sharedSub in SharedSubfolders)
                     {
                         string srcSub = Path.Combine(sharedAppData, sharedSub);
                         if (Directory.Exists(srcSub))
                         {
-                            EnsureDirectoryJunction(Path.Combine(accountAppDataDir, sharedSub), srcSub);
+                            string dstSub = Path.Combine(accountAppDataDir, sharedSub);
+                            MergeMissingDirectoryContents(dstSub, srcSub);
+                            EnsureDirectoryJunction(dstSub, srcSub);
                         }
                     }
+                    SanitizeOrphanedSubagents(sharedAppData);
                 }
                 else
                 {

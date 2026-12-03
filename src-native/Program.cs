@@ -4,8 +4,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Management;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -277,11 +280,30 @@ namespace AntigravityHub
         [JsonPropertyName("lastModifiedIso")] public string LastModifiedIso { get; set; } = "";
     }
 
+    public class AppUpdateInfoDto
+    {
+        [JsonPropertyName("hasUpdate")] public bool HasUpdate { get; set; }
+        [JsonPropertyName("currentVersion")] public string CurrentVersion { get; set; } = HubOrchestrator.AppVersion;
+        [JsonPropertyName("latestVersion")] public string LatestVersion { get; set; } = HubOrchestrator.AppVersion;
+        [JsonPropertyName("releaseName")] public string ReleaseName { get; set; } = "";
+        [JsonPropertyName("releaseNotes")] public string ReleaseNotes { get; set; } = "";
+        [JsonPropertyName("releaseUrl")] public string ReleaseUrl { get; set; } = "https://github.com/khiry2424/Antihub/releases/latest";
+        [JsonPropertyName("downloadUrl")] public string? DownloadUrl { get; set; }
+        [JsonPropertyName("publishedAtIso")] public string PublishedAtIso { get; set; } = "";
+        [JsonPropertyName("mandatory")] public bool Mandatory { get; set; } = true;
+        [JsonPropertyName("checking")] public bool Checking { get; set; }
+        [JsonPropertyName("downloading")] public bool Downloading { get; set; }
+        [JsonPropertyName("progressPercent")] public int ProgressPercent { get; set; }
+        [JsonPropertyName("error")] public string? Error { get; set; }
+    }
+
     public class HubStateSnapshotDto
     {
+        [JsonPropertyName("appVersion")] public string AppVersion { get; set; } = HubOrchestrator.AppVersion;
         [JsonPropertyName("accounts")] public List<AccountInstanceDto> Accounts { get; set; } = new();
         [JsonPropertyName("brain")] public SharedBrainTelemetryDto Brain { get; set; } = new();
         [JsonPropertyName("config")] public HubConfig Config { get; set; } = new();
+        [JsonPropertyName("updateInfo")] public AppUpdateInfoDto UpdateInfo { get; set; } = new();
         [JsonPropertyName("shortcutsReady")] public bool ShortcutsReady { get; set; }
         [JsonPropertyName("exeExists")] public bool ExeExists { get; set; }
         [JsonPropertyName("totalCpuPercent")] public double TotalCpuPercent { get; set; }
@@ -295,11 +317,26 @@ namespace AntigravityHub
 
     public class HubOrchestrator
     {
+        public const string AppVersion = "1.1.0";
+        private const string GithubLatestReleaseApi = "https://api.github.com/repos/khiry2424/Antihub/releases/latest";
+        private static readonly HttpClient UpdateHttpClient = CreateUpdateHttpClient();
         private static readonly Guid AppUserModelGuid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
         private static Guid IID_IPropertyStore = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
 
+        private static HttpClient CreateUpdateHttpClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AntigravityHub", AppVersion));
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            return client;
+        }
+
         private volatile HubConfig _config;
         private readonly string _configFilePath;
+        private readonly object _updateLock = new();
+        private AppUpdateInfoDto _updateState = new() { CurrentVersion = AppVersion, LatestVersion = AppVersion };
+        private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
+        private string? _dismissedVersion;
         private readonly ConcurrentDictionary<int, (DateTime SampleTime, TimeSpan TotalProcTime)> _cpuSamples = new();
         private readonly ConcurrentDictionary<int, Icon> _accountIcons = new();
         private readonly ConcurrentDictionary<int, int> _pidToAccountCache = new();
@@ -381,6 +418,7 @@ namespace AntigravityHub
             _configFilePath = Path.Combine(profilesRoot, "hub-config.json");
             _config = LoadOrCreateConfig();
             Task.Run(() => EnsureDirectoriesAndEnv());
+            Task.Run(() => CheckForUpdatesAsync(force: false));
         }
 
         public HubConfig Config => _config;
@@ -489,8 +527,95 @@ namespace AntigravityHub
             catch { }
         }
 
-        private static readonly string[] SharedAppDataSubfolders = { "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
-        private static readonly string[] IsolatedAgentRuntimeSubfolders = { "conversations", "brain", "daemon", "presence", "scratch", "cache" };
+        private static readonly string[] SharedAppDataSubfolders = { "conversations", "brain", "presence", "annotations", "knowledge", "implicit", "mcp", "plugin_data", "builtin", "bin", "lib" };
+        private static readonly string[] IsolatedAgentRuntimeSubfolders = { "daemon", "scratch", "cache" };
+
+        private static bool IsPresenceFileLocked(string lockPath)
+        {
+            if (!File.Exists(lockPath)) return false;
+            try
+            {
+                using var fs = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static int SanitizeOrphanedSubagents(string sharedAppDataDir)
+        {
+            int neutralized = 0;
+            try
+            {
+                string brainRoot = Path.Combine(sharedAppDataDir, "brain");
+                if (!Directory.Exists(brainRoot)) return 0;
+                string presenceRoot = Path.Combine(sharedAppDataDir, "presence");
+
+                foreach (string convDir in Directory.EnumerateDirectories(brainRoot))
+                {
+                    string subDir = Path.Combine(convDir, ".system_generated", "subagents");
+                    if (!Directory.Exists(subDir)) continue;
+
+                    string convId = Path.GetFileName(convDir);
+                    string lockPath = Path.Combine(presenceRoot, $"{convId}.lock");
+                    if (IsPresenceFileLocked(lockPath))
+                    {
+                        continue; // Actively held by a live Antigravity instance; do not touch
+                    }
+
+                    foreach (string jsonFile in Directory.EnumerateFiles(subDir, "*.json"))
+                    {
+                        try
+                        {
+                            string raw = File.ReadAllText(jsonFile);
+                            if (raw.Contains("SUBAGENT_STATE_ALIVE", StringComparison.Ordinal) ||
+                                raw.Contains("SUBAGENT_STATE_WAITING", StringComparison.Ordinal) ||
+                                raw.Contains("SUBAGENT_STATE_PAUSED", StringComparison.Ordinal))
+                            {
+                                string updated = System.Text.RegularExpressions.Regex.Replace(raw, @"SUBAGENT_STATE_(ALIVE|WAITING|PAUSED)", "SUBAGENT_STATE_KILLED");
+                                File.WriteAllText(jsonFile, updated, new UTF8Encoding(false));
+                                neutralized++;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return neutralized;
+        }
+
+        private static void MergeMissingDirectoryContents(string sourceDir, string targetDir)
+        {
+            if (!Directory.Exists(sourceDir) || !Directory.Exists(targetDir)) return;
+            try
+            {
+                var di = new DirectoryInfo(sourceDir);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return;
+
+                foreach (string dirPath in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = Path.GetRelativePath(sourceDir, dirPath);
+                    Directory.CreateDirectory(Path.Combine(targetDir, rel));
+                }
+                foreach (string filePath in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = Path.GetRelativePath(sourceDir, filePath);
+                    string destPath = Path.Combine(targetDir, rel);
+                    if (!File.Exists(destPath))
+                    {
+                        try { File.Copy(filePath, destPath, overwrite: false); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
 
         public static void RemoveJunctionSafely(string linkPath)
         {
@@ -594,7 +719,7 @@ namespace AntigravityHub
                     }
                     catch { }
 
-                    foreach (string sub in new[] { "knowledge", "implicit", "mcp", "plugin_data" })
+                    foreach (string sub in new[] { "conversations", "brain", "presence", "knowledge", "implicit", "mcp", "plugin_data" })
                     {
                         Directory.CreateDirectory(Path.Combine(_config.SharedAppDataDir, sub));
                     }
@@ -633,7 +758,7 @@ namespace AntigravityHub
                         File.WriteAllText(markerPath, DateTime.UtcNow.ToString("o"));
                     }
 
-                    // 1. Agent Runtime (.gemini/antigravity): isolate active agents/conversations/swarms per account while sharing knowledge/mcp/plugins
+                    // 1. Shared Chats/Brain/Skills + Isolated Daemon/OAuth + Subagent Guard
                     if (_config.IsolateAgentRuntime)
                     {
                         RemoveJunctionSafely(accountAppDataDir);
@@ -644,12 +769,15 @@ namespace AntigravityHub
                             Directory.CreateDirectory(Path.Combine(accountAppDataDir, isoSub));
                         }
 
-                        // Seed onboarding state once so isolated accounts preserve completed NUX/onboarding flags
-                        string srcState = Path.Combine(_config.SharedAppDataDir, "antigravity_state.pbtxt");
-                        string dstState = Path.Combine(accountAppDataDir, "antigravity_state.pbtxt");
-                        if (!File.Exists(dstState) && File.Exists(srcState))
+                        // Seed onboarding state & conversation summary index once if missing
+                        foreach (string seedName in new[] { "antigravity_state.pbtxt", "conversation_summaries.db", "agyhub_summaries_proto.pb" })
                         {
-                            try { File.Copy(srcState, dstState, overwrite: false); } catch { }
+                            string srcFile = Path.Combine(_config.SharedAppDataDir, seedName);
+                            string dstFile = Path.Combine(accountAppDataDir, seedName);
+                            if (!File.Exists(dstFile) && File.Exists(srcFile))
+                            {
+                                try { File.Copy(srcFile, dstFile, overwrite: false); } catch { }
+                            }
                         }
 
                         foreach (string sharedSub in SharedAppDataSubfolders)
@@ -657,7 +785,9 @@ namespace AntigravityHub
                             string srcSub = Path.Combine(_config.SharedAppDataDir, sharedSub);
                             if (Directory.Exists(srcSub))
                             {
-                                EnsureDirectoryJunction(Path.Combine(accountAppDataDir, sharedSub), srcSub);
+                                string dstSub = Path.Combine(accountAppDataDir, sharedSub);
+                                MergeMissingDirectoryContents(dstSub, srcSub);
+                                EnsureDirectoryJunction(dstSub, srcSub);
                             }
                         }
                     }
@@ -848,13 +978,13 @@ namespace AntigravityHub
                     totalWalKb += new FileInfo(walPath).Length / 1024.0;
                 }
 
-                string convDir = Path.Combine(root, "conversations");
+                string convDir = Path.Combine(_config.SharedAppDataDir, "conversations");
                 if (Directory.Exists(convDir))
-                    convCount += Directory.GetFileSystemEntries(convDir).Length;
+                    convCount = Directory.GetFileSystemEntries(convDir).Length;
 
-                string brainDir = Path.Combine(root, "brain");
+                string brainDir = Path.Combine(_config.SharedAppDataDir, "brain");
                 if (Directory.Exists(brainDir))
-                    brainCount += Directory.GetDirectories(brainDir).Length;
+                    brainCount = Directory.GetDirectories(brainDir).Length;
             }
 
             var brain = new SharedBrainTelemetryDto
@@ -1069,11 +1199,18 @@ namespace AntigravityHub
 
                 bool shortcutsReady = File.Exists(Path.Combine(_config.ProfilesRootDir, "Icons", "Account1.ico"));
 
+                if ((nowUtc - _lastUpdateCheckUtc).TotalHours >= 6.0 && !_updateState.Checking && !_updateState.Downloading)
+                {
+                    _ = Task.Run(() => CheckForUpdatesAsync(force: false));
+                }
+
                 _lastSnapshot = new HubStateSnapshotDto
                 {
+                    AppVersion = AppVersion,
                     Accounts = accountsDto,
                     Brain = GetBrainTelemetry(nowUtc),
                     Config = _config,
+                    UpdateInfo = GetUpdateSnapshot(),
                     ShortcutsReady = shortcutsReady,
                     ExeExists = File.Exists(_config.AntigravityExePath),
                     TotalCpuPercent = Math.Round(totalCpu, 1),
@@ -1329,7 +1466,19 @@ namespace AntigravityHub
             psi.EnvironmentVariables["USERPROFILE"] = accountHome;
             psi.EnvironmentVariables["HOME"] = accountHome;
 
-            // Isolate runtime agent/conversation/swarm state per account when enabled; otherwise fall back to shared root
+            // Guard: block new account launches if a mandatory update is pending
+            lock (_updateLock)
+            {
+                if (_updateState.HasUpdate && _updateState.Mandatory)
+                {
+                    return (false, $"Mandatory update v{_updateState.LatestVersion} required before launching accounts");
+                }
+            }
+
+            // Guard: neutralize any orphaned SUBAGENT_STATE_ALIVE in shared brain before launching this account
+            int guardedCount = _config.IsolateAgentRuntime ? SanitizeOrphanedSubagents(_config.SharedAppDataDir) : 0;
+
+            // Isolate per-account daemon/cache/OAuth while sharing chats, brain, knowledge, skills & plugins via junctions
             string accountAppDataDir = Path.Combine(accountHome, ".gemini", "antigravity");
             string effectiveAppDataDir = _config.IsolateAgentRuntime ? accountAppDataDir : _config.SharedAppDataDir;
             psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = effectiveAppDataDir;
@@ -1359,7 +1508,7 @@ namespace AntigravityHub
                 });
 
                 string modeDesc = _config.IsolateAgentRuntime
-                    ? "isolated agents/conversations + shared knowledge/config"
+                    ? $"shared chats/brain + isolated daemon/quota (subagent guard: {guardedCount} neutralized)"
                     : "shared .gemini/antigravity brain";
                 return (true, $"Launched Account {accountId} ({label}) [PID {proc?.Id}] with {modeDesc}");
             }
@@ -1808,6 +1957,283 @@ namespace AntigravityHub
             return (true, locked
                 ? $"SQLite conversation_summaries.db ({mb:F2} MB) is actively in use — WAL concurrent reader mode active"
                 : $"SQLite conversation_summaries.db ({mb:F2} MB) verified unlocked & ready for multi-account access");
+        }
+
+        private static Version ParseSemVer(string? tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return new Version(0, 0, 0);
+            string cleaned = tag.Trim().TrimStart('v', 'V');
+            int dashIdx = cleaned.IndexOfAny(new[] { '-', '+' });
+            if (dashIdx > 0) cleaned = cleaned.Substring(0, dashIdx);
+            return Version.TryParse(cleaned, out var v) ? v : new Version(0, 0, 0);
+        }
+
+        private static bool IsMandatoryRelease(string name, string body)
+        {
+            string combined = (name + "\n" + body);
+            if (combined.IndexOf("[REQUIRED]", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                combined.IndexOf("[MANDATORY]", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                combined.IndexOf("[CRITICAL]", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                combined.IndexOf("<!-- update: required -->", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            if (combined.IndexOf("[OPTIONAL]", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                combined.IndexOf("<!-- update: optional -->", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return false;
+            }
+            // All Antihub releases default to mandatory so users always stay protected
+            return true;
+        }
+
+        public AppUpdateInfoDto GetUpdateSnapshot()
+        {
+            lock (_updateLock)
+            {
+                bool showUpdate = _updateState.HasUpdate &&
+                                  (_updateState.Mandatory || !string.Equals(_dismissedVersion, _updateState.LatestVersion, StringComparison.OrdinalIgnoreCase));
+                return new AppUpdateInfoDto
+                {
+                    HasUpdate = showUpdate,
+                    CurrentVersion = _updateState.CurrentVersion,
+                    LatestVersion = _updateState.LatestVersion,
+                    ReleaseName = _updateState.ReleaseName,
+                    ReleaseNotes = _updateState.ReleaseNotes,
+                    ReleaseUrl = _updateState.ReleaseUrl,
+                    DownloadUrl = _updateState.DownloadUrl,
+                    PublishedAtIso = _updateState.PublishedAtIso,
+                    Mandatory = _updateState.Mandatory,
+                    Checking = _updateState.Checking,
+                    Downloading = _updateState.Downloading,
+                    ProgressPercent = _updateState.ProgressPercent,
+                    Error = _updateState.Error
+                };
+            }
+        }
+
+        public async Task<(bool Ok, string Message, AppUpdateInfoDto Info)> CheckForUpdatesAsync(bool force = false)
+        {
+            lock (_updateLock)
+            {
+                if (!force && (DateTime.UtcNow - _lastUpdateCheckUtc).TotalMinutes < 5 && !string.IsNullOrEmpty(_updateState.LatestVersion))
+                {
+                    return (true, _updateState.HasUpdate ? $"Update v{_updateState.LatestVersion} available" : $"Up to date (v{AppVersion})", GetUpdateSnapshot());
+                }
+                _updateState.Checking = true;
+                _updateState.Error = null;
+                _lastSnapshot = null;
+            }
+
+            try
+            {
+                using var resp = await UpdateHttpClient.GetAsync(GithubLatestReleaseApi);
+                _lastUpdateCheckUtc = DateTime.UtcNow;
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    lock (_updateLock)
+                    {
+                        _updateState.Checking = false;
+                        if (force) _updateState.Error = $"GitHub API returned {(int)resp.StatusCode}";
+                    }
+                    return (false, $"Could not check GitHub releases ({(int)resp.StatusCode})", GetUpdateSnapshot());
+                }
+
+                string json = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "") : "";
+                string relName = root.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : tag;
+                string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
+                string htmlUrl = root.TryGetProperty("html_url", out var hEl) ? (hEl.GetString() ?? "https://github.com/khiry2424/Antihub/releases/latest") : "https://github.com/khiry2424/Antihub/releases/latest";
+                string pubAt = root.TryGetProperty("published_at", out var pEl) ? (pEl.GetString() ?? "") : "";
+
+                string? zipUrl = null;
+                if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assetsEl.EnumerateArray())
+                    {
+                        string assetName = asset.TryGetProperty("name", out var anEl) ? (anEl.GetString() ?? "") : "";
+                        string dlUrl = asset.TryGetProperty("browser_download_url", out var duEl) ? (duEl.GetString() ?? "") : "";
+                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dlUrl))
+                        {
+                            zipUrl = dlUrl;
+                            if (assetName.Contains("Antihub", StringComparison.OrdinalIgnoreCase)) break;
+                        }
+                    }
+                }
+
+                string latestVerStr = tag.Trim().TrimStart('v', 'V');
+                Version currentV = ParseSemVer(AppVersion);
+                Version latestV = ParseSemVer(latestVerStr);
+                bool hasNewer = latestV > currentV;
+                bool mandatory = IsMandatoryRelease(relName, body);
+
+                if (force) _dismissedVersion = null;
+
+                lock (_updateLock)
+                {
+                    _updateState.Checking = false;
+                    _updateState.CurrentVersion = AppVersion;
+                    _updateState.LatestVersion = string.IsNullOrEmpty(latestVerStr) ? AppVersion : latestVerStr;
+                    _updateState.ReleaseName = relName;
+                    _updateState.ReleaseNotes = body;
+                    _updateState.ReleaseUrl = htmlUrl;
+                    _updateState.DownloadUrl = zipUrl;
+                    _updateState.PublishedAtIso = pubAt;
+                    _updateState.HasUpdate = hasNewer;
+                    _updateState.Mandatory = mandatory;
+                    _updateState.Error = null;
+                    _lastSnapshot = null;
+                }
+
+                return (true, hasNewer
+                    ? $"New {(mandatory ? "mandatory" : "optional")} update v{latestVerStr} available"
+                    : $"You are running the latest version (v{AppVersion})", GetUpdateSnapshot());
+            }
+            catch (Exception ex)
+            {
+                lock (_updateLock)
+                {
+                    _updateState.Checking = false;
+                    if (force) _updateState.Error = ex.Message;
+                    _lastSnapshot = null;
+                }
+                return (false, $"Update check failed: {ex.Message}", GetUpdateSnapshot());
+            }
+        }
+
+        public bool DismissOptionalUpdate()
+        {
+            lock (_updateLock)
+            {
+                if (_updateState.Mandatory) return false;
+                _dismissedVersion = _updateState.LatestVersion;
+                _lastSnapshot = null;
+                return true;
+            }
+        }
+
+        public async Task<(bool Ok, string Message)> InstallUpdateAsync(Action requestApplicationExit)
+        {
+            string? downloadUrl;
+            lock (_updateLock)
+            {
+                if (_updateState.Downloading)
+                    return (false, "Update download is already in progress");
+                downloadUrl = _updateState.DownloadUrl;
+                if (string.IsNullOrWhiteSpace(downloadUrl) ||
+                    (!downloadUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
+                     !downloadUrl.StartsWith("https://objects.githubusercontent.com/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return (false, "No valid GitHub release .zip asset found for automated install");
+                }
+                _updateState.Downloading = true;
+                _updateState.ProgressPercent = 0;
+                _updateState.Error = null;
+                _lastSnapshot = null;
+            }
+
+            try
+            {
+                string tempRoot = Path.Combine(Path.GetTempPath(), "AntihubUpdate");
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+                Directory.CreateDirectory(tempRoot);
+
+                string zipPath = Path.Combine(tempRoot, "Antihub-update.zip");
+                string extractDir = Path.Combine(tempRoot, "extracted");
+
+                using (var dlClient = new HttpClient { Timeout = TimeSpan.FromMinutes(3) })
+                {
+                    dlClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AntigravityHub", AppVersion));
+                    using var resp = await dlClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                    resp.EnsureSuccessStatusCode();
+                    long totalBytes = resp.Content.Headers.ContentLength ?? -1L;
+
+                    await using var src = await resp.Content.ReadAsStreamAsync();
+                    await using var dst = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+                    byte[] buffer = new byte[81920];
+                    long readTotal = 0;
+                    int bytesRead;
+                    while ((bytesRead = await src.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                    {
+                        await dst.WriteAsync(buffer, 0, bytesRead);
+                        readTotal += bytesRead;
+                        if (totalBytes > 0)
+                        {
+                            int pct = Math.Clamp((int)(readTotal * 90 / totalBytes), 1, 90);
+                            lock (_updateLock) { _updateState.ProgressPercent = pct; _lastSnapshot = null; }
+                        }
+                    }
+                }
+
+                lock (_updateLock) { _updateState.ProgressPercent = 95; _lastSnapshot = null; }
+                ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+
+                string sourceRoot = extractDir;
+                if (!File.Exists(Path.Combine(sourceRoot, "AntigravityHub.exe")))
+                {
+                    string? foundExe = Directory.GetFiles(extractDir, "AntigravityHub.exe", SearchOption.AllDirectories).FirstOrDefault();
+                    if (foundExe == null)
+                    {
+                        throw new InvalidOperationException("Downloaded archive does not contain AntigravityHub.exe");
+                    }
+                    sourceRoot = Path.GetDirectoryName(foundExe)!;
+                }
+
+                string installDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+                int currentPid = Process.GetCurrentProcess().Id;
+                string updaterScript = Path.Combine(tempRoot, "apply-update.ps1");
+                string psContent = $@"$ErrorActionPreference = 'SilentlyContinue'
+$pidToWait = {currentPid}
+for ($i = 0; $i -lt 40; $i++) {{
+    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 250
+}}
+Copy-Item -Path ""{sourceRoot}\*"" -Destination ""{installDir}"" -Recurse -Force
+$genScript = Join-Path ""{installDir}"" ""scripts\generate-shortcuts.ps1""
+if (Test-Path $genScript) {{
+    powershell -NoProfile -ExecutionPolicy Bypass -File $genScript -CopyToDesktop:$false | Out-Null
+}}
+Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -WorkingDirectory ""{installDir}""
+";
+                File.WriteAllText(updaterScript, psContent, new UTF8Encoding(false));
+
+                lock (_updateLock) { _updateState.ProgressPercent = 100; _lastSnapshot = null; }
+
+                var psi = new ProcessStartInfo("powershell.exe")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(updaterScript);
+                Process.Start(psi);
+
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(350);
+                    requestApplicationExit();
+                });
+
+                return (true, "Update downloaded! Restarting Antigravity Hub to apply update...");
+            }
+            catch (Exception ex)
+            {
+                lock (_updateLock)
+                {
+                    _updateState.Downloading = false;
+                    _updateState.ProgressPercent = 0;
+                    _updateState.Error = ex.Message;
+                    _lastSnapshot = null;
+                }
+                return (false, $"Update failed: {ex.Message}");
+            }
         }
     }
 
@@ -2448,7 +2874,7 @@ namespace AntigravityHub
             }
 
             // Execute ALL bridge commands asynchronously off the UI thread so resizing/dragging/UI never freezes
-            _ = Task.Run(() =>
+            _ = Task.Run(async () =>
             {
                 try
                 {
@@ -2461,7 +2887,7 @@ namespace AntigravityHub
                     }
                     using (argsDoc)
                     {
-                        object result = HandleBridgeCommand(command, args);
+                        object result = await HandleBridgeCommand(command, args);
                         SendBridgeResponse(requestId, result, null);
                     }
                 }
@@ -2473,7 +2899,7 @@ namespace AntigravityHub
             });
         }
 
-        private object HandleBridgeCommand(string command, JsonElement args)
+        private async Task<object> HandleBridgeCommand(string command, JsonElement args)
         {
             int accountId = 0;
             if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("accountId", out var idProp) && idProp.ValueKind == JsonValueKind.Number)
@@ -2684,6 +3110,38 @@ namespace AntigravityHub
                     return string.IsNullOrWhiteSpace(selected)
                         ? new { ok = false, path = (string?)null }
                         : new { ok = true, path = (string?)selected };
+                }
+
+                case "check_for_updates":
+                {
+                    var r = await _orchestrator.CheckForUpdatesAsync(force: true);
+                    return new { ok = r.Ok, message = r.Message, updateInfo = r.Info };
+                }
+
+                case "install_update":
+                {
+                    var r = await _orchestrator.InstallUpdateAsync(() =>
+                    {
+                        if (!IsDisposed) BeginInvoke(new Action(ExitHubApplication));
+                    });
+                    return new { ok = r.Ok, message = r.Message };
+                }
+
+                case "dismiss_update":
+                {
+                    bool dismissed = _orchestrator.DismissOptionalUpdate();
+                    return new { ok = dismissed, message = dismissed ? "Dismissed optional update reminder" : "Mandatory updates cannot be skipped" };
+                }
+
+                case "open_external_url":
+                {
+                    string? url = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("url", out var uEl) && uEl.ValueKind == JsonValueKind.String
+                        ? uEl.GetString()
+                        : null;
+                    if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://github.com/khiry2424/Antihub", StringComparison.OrdinalIgnoreCase))
+                        return new { ok = false, message = "Blocked invalid or external URL" };
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                    return new { ok = true, message = "Opened GitHub Release page in browser" };
                 }
 
                 case "exit_hub":

@@ -74,7 +74,12 @@ async function callBackend<T>(
       window.chrome!.webview!.postMessage(
         JSON.stringify({ requestId, command, args })
       );
-      const timeoutMs = command.startsWith('browse_') ? 120000 : 15000;
+      const timeoutMs =
+        command === 'install_update'
+          ? 180000
+          : command.startsWith('browse_')
+          ? 120000
+          : 15000;
       setTimeout(() => {
         if (pendingRequests.has(requestId)) {
           pendingRequests.delete(requestId);
@@ -101,6 +106,7 @@ async function callBackend<T>(
 
 // Local fallback state for standalone Vite browser testing
 let fallbackState: HubStateSnapshot = {
+  appVersion: '1.1.0',
   accounts: [
     {
       id: 1,
@@ -229,6 +235,21 @@ let fallbackState: HubStateSnapshot = {
       },
     ],
   },
+  updateInfo: {
+    hasUpdate: false,
+    currentVersion: '1.1.0',
+    latestVersion: '1.1.0',
+    releaseName: 'Antihub v1.1.0',
+    releaseNotes: '',
+    releaseUrl: 'https://github.com/khiry2424/Antihub/releases/latest',
+    downloadUrl: null,
+    publishedAtIso: '',
+    mandatory: true,
+    checking: false,
+    downloading: false,
+    progressPercent: 0,
+    error: null,
+  },
   shortcutsReady: true,
   exeExists: true,
   totalCpuPercent: 3.8,
@@ -300,6 +321,15 @@ async function devFallbackInvoke<T>(
     case 'browse_folder':
     case 'browse_file':
       return { ok: false, path: null } as unknown as T;
+    case 'check_for_updates':
+      return {
+        ok: true,
+        message: 'Running latest version (v1.1.0)',
+        updateInfo: fallbackState.updateInfo,
+      } as unknown as T;
+    case 'dismiss_update':
+      fallbackState.updateInfo.hasUpdate = false;
+      return { ok: true, message: 'Dismissed' } as unknown as T;
     default:
       return { ok: true, message: `Executed ${command}` } as unknown as T;
   }
@@ -307,6 +337,14 @@ async function devFallbackInvoke<T>(
 
 export const hubBridge = {
   getHubState: () => callBackend<HubStateSnapshot>('get_hub_state'),
+  checkForUpdates: () =>
+    callBackend<{ ok: boolean; message: string; updateInfo?: any }>('check_for_updates'),
+  installUpdate: () =>
+    callBackend<{ ok: boolean; message: string }>('install_update'),
+  dismissUpdate: () =>
+    callBackend<{ ok: boolean; message: string }>('dismiss_update'),
+  openExternalUrl: (url: string) =>
+    callBackend<{ ok: boolean; message: string }>('open_external_url', { url }),
   launchInstance: (accountId: number, workspacePath?: string) =>
     callBackend<{ ok: boolean; message: string }>('launch_instance', {
       accountId,

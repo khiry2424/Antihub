@@ -39,7 +39,7 @@ export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-sans font-semibold text-sm text-zinc-100">
                 {isolateAgentRuntime
-                  ? 'Isolated Agent Runtimes · Shared Knowledge & Config'
+                  ? 'Shared Chats, Brain, Skills & Config · Subagent Guard'
                   : 'Unified Agent Brain & Conversation Synchronizer'}
               </h2>
               <span
@@ -50,7 +50,7 @@ export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
                 }`}
               >
                 <CheckCircle2 className="w-2.5 h-2.5" />
-                {isolateAgentRuntime ? 'AGENTS ISOLATED' : 'SHARED AGENTS'}
+                {isolateAgentRuntime ? 'SUBAGENT GUARD' : 'UNPROTECTED'}
               </span>
             </div>
             <p
@@ -58,7 +58,7 @@ export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
               title={brain.appDataDir}
             >
               {isolateAgentRuntime
-                ? `Shared Knowledge/MCP/Skills: ${brain.appDataDir}`
+                ? `Shared Chats/Brain/Skills: ${brain.appDataDir}`
                 : `Shared Root: ${brain.appDataDir}`}
             </p>
           </div>

@@ -9,18 +9,57 @@ import {
   HardDrive,
   CheckCircle2,
   AlertTriangle,
+  Download,
 } from 'lucide-react';
 import { hubBridge } from './bridge/hubBridge';
-import { HubConfig, HubEventLog, HubStateSnapshot } from './types/hub';
+import { AppUpdateInfo, HubConfig, HubEventLog, HubStateSnapshot } from './types/hub';
 import { AccountCard } from './components/AccountCard';
 import { SharedBrainBanner } from './components/SharedBrainBanner';
 import { TaskbarArchitecturePanel } from './components/TaskbarArchitecturePanel';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateModal } from './components/UpdateModal';
+
+const PREVIEW_MANDATORY_NOTES = `### Quota & Subagent Isolation Guard
+Accounts now isolate runtime daemon & token state per account while sharing chats, brain, and knowledge — preventing other accounts from hijacking orphaned subagents or draining your quota.
+
+### Mandatory Stability Enforcement
+Automatically neutralizes abandoned SUBAGENT_STATE_ALIVE workers before launch so crashed Teamwork swarms never auto-resume on another account.
+
+### Direct In-App Updater
+Downloads and applies future GitHub Releases in one click without losing accounts, tokens, or chat history.`;
+
+const PREVIEW_OPTIONAL_NOTES = `### New UI Polish & Quick Themes
+Adds subtle accent glow customization for account cards and faster tray hover metrics.
+
+### Optional Maintenance
+All core isolation protections are already active on your current version — you may install now or update later.`;
 
 export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<HubStateSnapshot | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [previewUpdate, setPreviewUpdate] = useState<AppUpdateInfo | null>(() => {
+    const param = new URLSearchParams(window.location.search).get('previewUpdate');
+    if (param === 'mandatory' || param === 'optional') {
+      const mandatory = param === 'mandatory';
+      return {
+        hasUpdate: true,
+        currentVersion: '1.1.0',
+        latestVersion: mandatory ? '1.2.0' : '1.1.1',
+        releaseName: mandatory ? 'Antihub v1.2.0 — Security Update' : 'Antihub v1.1.1 — UI Polish',
+        releaseNotes: mandatory ? PREVIEW_MANDATORY_NOTES : PREVIEW_OPTIONAL_NOTES,
+        releaseUrl: 'https://github.com/khiry2424/Antihub/releases/latest',
+        downloadUrl: 'https://github.com/khiry2424/Antihub/releases/latest/download/Antihub.zip',
+        publishedAtIso: new Date().toISOString(),
+        mandatory,
+        checking: false,
+        downloading: false,
+        progressPercent: 0,
+        error: null,
+      };
+    }
+    return null;
+  });
   const [toast, setToast] = useState<{
     message: string;
     type: 'success' | 'warn' | 'error';
@@ -249,6 +288,54 @@ export const App: React.FC = () => {
     [runAction]
   );
 
+  const handleCheckUpdates = useCallback(
+    () =>
+      runAction('check-upd', 'UPDATER', () => hubBridge.checkForUpdates()),
+    [runAction]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (previewUpdate) {
+      showToast('Preview mode: in production, Antihub downloads & restarts automatically.', 'success');
+      return;
+    }
+    try {
+      const res = await hubBridge.installUpdate();
+      appendLog(res.ok ? 'success' : 'error', 'UPDATER', res.message);
+      showToast(res.message, res.ok ? 'success' : 'error');
+      refreshState();
+    } catch (err: any) {
+      showToast(err?.message || 'Update failed', 'error');
+    }
+  }, [previewUpdate, appendLog, showToast, refreshState]);
+
+  const handleDismissUpdate = useCallback(async () => {
+    if (previewUpdate) {
+      setPreviewUpdate(null);
+      return;
+    }
+    await hubBridge.dismissUpdate();
+    refreshState();
+  }, [previewUpdate, refreshState]);
+
+  const openUpdatePreview = useCallback((mandatory: boolean) => {
+    setPreviewUpdate({
+      hasUpdate: true,
+      currentVersion: snapshot?.appVersion || '1.1.0',
+      latestVersion: mandatory ? '1.2.0' : '1.1.1',
+      releaseName: mandatory ? 'Antihub v1.2.0 — Critical Isolation Update' : 'Antihub v1.1.1 — Minor Polish',
+      releaseNotes: mandatory ? PREVIEW_MANDATORY_NOTES : PREVIEW_OPTIONAL_NOTES,
+      releaseUrl: 'https://github.com/khiry2424/Antihub/releases/latest',
+      downloadUrl: 'https://github.com/khiry2424/Antihub/releases/latest/download/Antihub.zip',
+      publishedAtIso: new Date().toISOString(),
+      mandatory,
+      checking: false,
+      downloading: false,
+      progressPercent: 0,
+      error: null,
+    });
+  }, [snapshot?.appVersion]);
+
   if (!snapshot) {
     return (
       <div className="min-h-screen bg-[#08090d] flex items-center justify-center text-zinc-400 font-sans">
@@ -327,7 +414,7 @@ export const App: React.FC = () => {
                   Antigravity Hub
                 </h1>
                 <span className="text-[10px] font-mono text-zinc-400 px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06]">
-                  v1.0 • Win32 Shell Engine
+                  v{snapshot.appVersion || '1.1.0'} • Win32 Shell Engine
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 mt-0.5">
@@ -380,6 +467,16 @@ export const App: React.FC = () => {
             >
               <OctagonX className="w-3.5 h-3.5" />
               <span>Terminate All</span>
+            </button>
+
+            <button
+              onClick={handleCheckUpdates}
+              disabled={busyAction !== null}
+              title="Check GitHub Releases for Antihub Updates"
+              className="btn-pro flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">Updates</span>
             </button>
 
             <button
@@ -440,9 +537,22 @@ export const App: React.FC = () => {
       {/* Settings & Paths Modal */}
       <SettingsModal
         config={snapshot.config}
+        appVersion={snapshot.appVersion || '1.1.0'}
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveConfig}
+        onCheckUpdates={handleCheckUpdates}
+        onPreviewUpdate={openUpdatePreview}
+      />
+
+      {/* GitHub Update Modal (Mandatory or Optional) */}
+      <UpdateModal
+        update={previewUpdate ?? snapshot.updateInfo}
+        isPreview={Boolean(previewUpdate)}
+        onUpdateNow={handleInstallUpdate}
+        onDismiss={handleDismissUpdate}
+        onOpenReleasePage={(url) => hubBridge.openExternalUrl(url)}
+        onClosePreview={() => setPreviewUpdate(null)}
       />
     </div>
   );

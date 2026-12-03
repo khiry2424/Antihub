@@ -68,10 +68,28 @@ export interface HubEventLog {
   message: string;
 }
 
+export interface AppUpdateInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  publishedAtIso: string;
+  mandatory: boolean;
+  checking: boolean;
+  downloading: boolean;
+  progressPercent: number;
+  error: string | null;
+}
+
 export interface HubStateSnapshot {
+  appVersion: string;
   accounts: AccountInstance[];
   brain: SharedBrainTelemetry;
   config: HubConfig;
+  updateInfo: AppUpdateInfo;
   shortcutsReady: boolean;
   exeExists: boolean;
   totalCpuPercent: number;

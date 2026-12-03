@@ -5,9 +5,12 @@ import { hubBridge } from '../bridge/hubBridge';
 
 interface SettingsModalProps {
   config: HubConfig;
+  appVersion?: string;
   isOpen: boolean;
   onClose: () => void;
   onSave: (updated: HubConfig) => void;
+  onCheckUpdates?: () => void;
+  onPreviewUpdate?: (mandatory: boolean) => void;
 }
 
 interface PathFieldProps {
@@ -77,9 +80,12 @@ const PathField: React.FC<PathFieldProps> = ({
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
+  appVersion = '1.1.0',
   isOpen,
   onClose,
   onSave,
+  onCheckUpdates,
+  onPreviewUpdate,
 }) => {
   const [draft, setDraft] = useState<HubConfig>(() => structuredClone(config));
 
@@ -242,7 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="rounded border-zinc-700 text-emerald-500 focus:ring-0"
                 />
                 <span className="text-zinc-200">
-                  Isolate agents, subagents & conversations per account (Recommended — prevents cross-account quota drain while keeping files, skills & knowledge shared)
+                  Isolate per-account daemon, OAuth quota & guard against cross-account subagent resume (Recommended — keeps all chats, brain, skills & plugins shared)
                 </span>
               </label>
 
@@ -317,6 +323,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* GitHub Auto-Update Controls */}
+          <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold text-zinc-300">
+                GitHub Auto-Updater (v{appVersion})
+              </span>
+              <p className="text-[11px] text-zinc-400">
+                Checks khiry2424/Antihub Releases for mandatory &amp; optional updates.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onPreviewUpdate && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onPreviewUpdate(true);
+                    }}
+                    className="btn-pro px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                  >
+                    Preview Required
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onPreviewUpdate(false);
+                    }}
+                    className="btn-pro px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                  >
+                    Preview Optional
+                  </button>
+                </>
+              )}
+              {onCheckUpdates && (
+                <button
+                  type="button"
+                  onClick={onCheckUpdates}
+                  className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 cursor-pointer"
+                >
+                  Check Now
+                </button>
+              )}
             </div>
           </div>
         </div>
