@@ -106,7 +106,7 @@ async function callBackend<T>(
 
 // Local fallback state for standalone Vite browser testing
 let fallbackState: HubStateSnapshot = {
-  appVersion: '1.1.0',
+  appVersion: '1.1.1',
   accounts: [
     {
       id: 1,
@@ -237,9 +237,9 @@ let fallbackState: HubStateSnapshot = {
   },
   updateInfo: {
     hasUpdate: false,
-    currentVersion: '1.1.0',
-    latestVersion: '1.1.0',
-    releaseName: 'Antihub v1.1.0',
+    currentVersion: '1.1.1',
+    latestVersion: '1.1.1',
+    releaseName: 'Antihub v1.1.1',
     releaseNotes: '',
     releaseUrl: 'https://github.com/khiry2424/Antihub/releases/latest',
     downloadUrl: null,
@@ -324,7 +324,7 @@ async function devFallbackInvoke<T>(
     case 'check_for_updates':
       return {
         ok: true,
-        message: 'Running latest version (v1.1.0)',
+        message: 'Running latest version (v1.1.1)',
         updateInfo: fallbackState.updateInfo,
       } as unknown as T;
     case 'dismiss_update':

@@ -45,20 +45,10 @@ if (Test-Path $HubConfigPath) {
     } catch {}
 }
 
-if ($IsolateAgentRuntime) {
-    try {
-        if ([Environment]::GetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", "User")) {
-            [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $null, "User")
-        }
-        if ($env:ANTIGRAVITY_APP_DATA_DIR) {
-            Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
-        }
-    } catch {}
-    foreach ($sub in @("conversations", "brain", "presence", "knowledge", "implicit", "mcp", "plugin_data")) {
-        $subPath = Join-Path $SharedAppDataDir $sub
-        if (-not (Test-Path $subPath)) {
-            New-Item -ItemType Directory -Path $subPath -Force | Out-Null
-        }
+foreach ($sub in @("conversations", "brain", "presence", "knowledge", "implicit", "mcp", "plugin_data")) {
+    $subPath = Join-Path $SharedAppDataDir $sub
+    if (-not (Test-Path $subPath)) {
+        New-Item -ItemType Directory -Path $subPath -Force | Out-Null
     }
 }
 
@@ -85,12 +75,35 @@ function Merge-MissingDirectoryContents([string]$sourceDir, [string]$targetDir) 
     }
 }
 
+function Test-DirDatabaseLocked([string]$dirPath) {
+    foreach ($f in @("conversation_summaries.db", "conversation_summaries.db-wal", "conversation_summaries.db-shm")) {
+        $p = Join-Path $dirPath $f
+        if (Test-Path $p) {
+            try {
+                $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                $fs.Close()
+            } catch {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
 function Ensure-DirectoryJunction([string]$link, [string]$target) {
     if (-not (Test-Path $target)) { return }
     if (Test-Path $link) {
         $item = Get-Item $link -Force
         if ($item.Attributes -match "ReparsePoint") { return }
-        Remove-Item -Path $link -Recurse -Force
+        if (Test-DirDatabaseLocked $link) { return }
+        # CRITICAL: safely unlink nested NTFS junctions before deleting the container directory
+        Get-ChildItem -Path $link -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Attributes -match "ReparsePoint") {
+                cmd /c rmdir "$($_.FullName)" | Out-Null
+            }
+        }
+        Remove-Item -Path $link -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $link) { return }
     }
     $parent = Split-Path -Parent $link
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
@@ -129,36 +142,10 @@ for ($i = 1; $i -le 3; $i++) {
         [System.IO.File]::WriteAllText($markerPath, [DateTime]::UtcNow.ToString("o"), (New-Object System.Text.UTF8Encoding($false)))
     }
 
-    # 1. Shared Chats/Brain/Skills + Isolated Daemon/OAuth + Subagent Guard
-    if ($IsolateAgentRuntime) {
-        Remove-JunctionSafely $accountAppDataDir
-        if (-not (Test-Path $accountAppDataDir)) {
-            New-Item -ItemType Directory -Path $accountAppDataDir -Force | Out-Null
-        }
-        foreach ($isoSub in $IsolatedRuntimeSubfolders) {
-            $isoPath = Join-Path $accountAppDataDir $isoSub
-            if (-not (Test-Path $isoPath)) {
-                New-Item -ItemType Directory -Path $isoPath -Force | Out-Null
-            }
-        }
-        foreach ($seedName in @("antigravity_state.pbtxt", "conversation_summaries.db", "agyhub_summaries_proto.pb")) {
-            $srcSeed = Join-Path $SharedAppDataDir $seedName
-            $dstSeed = Join-Path $accountAppDataDir $seedName
-            if ((Test-Path $srcSeed) -and (-not (Test-Path $dstSeed))) {
-                Copy-Item $srcSeed $dstSeed -Force -ErrorAction SilentlyContinue
-            }
-        }
-        foreach ($sharedSub in $SharedAppDataSubfolders) {
-            $srcSub = Join-Path $SharedAppDataDir $sharedSub
-            if (Test-Path $srcSub) {
-                $dstSub = Join-Path $accountAppDataDir $sharedSub
-                Merge-MissingDirectoryContents $dstSub $srcSub
-                Ensure-DirectoryJunction $dstSub $srcSub
-            }
-        }
-    } else {
-        Ensure-DirectoryJunction $accountAppDataDir $SharedAppDataDir
-    }
+    # 1. Unified Shared Brain & Live Conversation Index (.gemini/antigravity -> SharedAppDataDir)
+    # Keeps conversation_summaries.db, conversations/, brain/, knowledge/ 100% live-synced across accounts,
+    # while OAuth tokens remain isolated in Account{i}\Home\.gemini\jetski-standalone-oauth-token.
+    Ensure-DirectoryJunction $accountAppDataDir $SharedAppDataDir
 
     # 2. NTFS Junction for Shared Config & Projects (.gemini/config)
     if (Test-Path $RealConfig) {
@@ -879,6 +866,16 @@ namespace AccountLauncher$id
             catch { }
         }
 
+        private static bool IsAnyDatabaseLockedInDir(string dirPath)
+        {
+            foreach (string name in new[] { "conversation_summaries.db", "conversation_summaries.db-wal", "conversation_summaries.db-shm" })
+            {
+                string f = Path.Combine(dirPath, name);
+                if (File.Exists(f) && IsPresenceFileLocked(f)) return true;
+            }
+            return false;
+        }
+
         private static void EnsureDirectoryJunction(string linkPath, string targetPath)
         {
             if (!IsSafePath(linkPath) || !IsSafePath(targetPath) || !Directory.Exists(targetPath)) return;
@@ -891,6 +888,15 @@ namespace AccountLauncher$id
                 {
                     var di = new DirectoryInfo(fullLink);
                     if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return;
+                    if (IsAnyDatabaseLockedInDir(fullLink)) return;
+                    foreach (string sub in Directory.GetDirectories(fullLink))
+                    {
+                        var subInfo = new DirectoryInfo(sub);
+                        if ((subInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            RemoveJunctionSafely(sub);
+                        }
+                    }
                     Directory.Delete(fullLink, true);
                 }
                 string parent = Path.GetDirectoryName(fullLink);
@@ -932,38 +938,11 @@ namespace AccountLauncher$id
                 string mainWs = Path.Combine(mainAntigravity, "User", "workspaceStorage");
                 string mainSnippets = Path.Combine(mainAntigravity, "User", "snippets");
 
+                // Unified shared brain junction keeps conversation_summaries.db live-synced across all accounts
+                EnsureDirectoryJunction(accountAppDataDir, sharedAppData);
                 if (isolateRuntime)
                 {
-                    RemoveJunctionSafely(accountAppDataDir);
-                    Directory.CreateDirectory(accountAppDataDir);
-                    foreach (string isoSub in IsolatedSubfolders)
-                    {
-                        Directory.CreateDirectory(Path.Combine(accountAppDataDir, isoSub));
-                    }
-                    foreach (string seedName in new[] { "antigravity_state.pbtxt", "conversation_summaries.db", "agyhub_summaries_proto.pb" })
-                    {
-                        string srcSeed = Path.Combine(sharedAppData, seedName);
-                        string dstSeed = Path.Combine(accountAppDataDir, seedName);
-                        if (File.Exists(srcSeed) && !File.Exists(dstSeed))
-                        {
-                            try { File.Copy(srcSeed, dstSeed, false); } catch { }
-                        }
-                    }
-                    foreach (string sharedSub in SharedSubfolders)
-                    {
-                        string srcSub = Path.Combine(sharedAppData, sharedSub);
-                        if (Directory.Exists(srcSub))
-                        {
-                            string dstSub = Path.Combine(accountAppDataDir, sharedSub);
-                            MergeMissingDirectoryContents(dstSub, srcSub);
-                            EnsureDirectoryJunction(dstSub, srcSub);
-                        }
-                    }
                     SanitizeOrphanedSubagents(sharedAppData);
-                }
-                else
-                {
-                    EnsureDirectoryJunction(accountAppDataDir, sharedAppData);
                 }
 
                 if (Directory.Exists(realConfig)) EnsureDirectoryJunction(Path.Combine(geminiDir, "config"), realConfig);
@@ -1022,7 +1001,7 @@ namespace AccountLauncher$id
             psi.EnvironmentVariables["SSH_TTY"] = "/dev/pts/0";
             psi.EnvironmentVariables["USERPROFILE"] = homeDir;
             psi.EnvironmentVariables["HOME"] = homeDir;
-            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = isolateRuntime ? Path.Combine(geminiDir, "antigravity") : @"$SharedAppDataDir";
+            psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = @"$SharedAppDataDir";
             psi.EnvironmentVariables["ANTIGRAVITY_ACCOUNT_ID"] = "$id";
             psi.EnvironmentVariables["ANTIGRAVITY_AUMID"] = "$($acc.Aumid)";
 
@@ -1104,16 +1083,10 @@ if ($hubExe -and (Test-Path $hubExe)) {
     }
 }
 
-# 4. Isolate vs Legacy User-Level Environment Variable ANTIGRAVITY_APP_DATA_DIR
-if ($IsolateAgentRuntime) {
-    [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $null, "User")
-    Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
-    Write-Host "[+] Cleared global ANTIGRAVITY_APP_DATA_DIR (per-account agent isolation active)" -ForegroundColor Green
-} else {
-    [Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $SharedAppDataDir, "User")
-    $env:ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir
-    Write-Host "[+] Enforced ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir" -ForegroundColor Green
-}
+# 4. Enforce unified ANTIGRAVITY_APP_DATA_DIR so conversation_summaries.db stays 100% live-synced across all accounts
+[Environment]::SetEnvironmentVariable("ANTIGRAVITY_APP_DATA_DIR", $SharedAppDataDir, "User")
+$env:ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir
+Write-Host "[+] Enforced unified ANTIGRAVITY_APP_DATA_DIR = $SharedAppDataDir (with orphan subagent guard)" -ForegroundColor Green
 
 $smFolder = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Antigravity Hub" } else { $null }
 if ($smFolder) {
