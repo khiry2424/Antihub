@@ -1,12 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Rocket,
-  OctagonX,
+  Play,
+  Square,
   Settings,
   Minimize2,
-  Activity,
-  Cpu,
-  HardDrive,
   CheckCircle2,
   AlertTriangle,
   Download,
@@ -14,7 +11,7 @@ import {
 import { hubBridge } from './bridge/hubBridge';
 import { AppUpdateInfo, HubConfig, HubEventLog, HubStateSnapshot } from './types/hub';
 import { AccountCard } from './components/AccountCard';
-import { SharedBrainBanner } from './components/SharedBrainBanner';
+import { SharedBrainBanner, BottomDrawerMode } from './components/SharedBrainBanner';
 import { TaskbarArchitecturePanel } from './components/TaskbarArchitecturePanel';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -29,7 +26,7 @@ Automatically neutralizes abandoned SUBAGENT_STATE_ALIVE workers before launch s
 Downloads and applies future GitHub Releases in one click without losing accounts, tokens, or chat history.`;
 
 const PREVIEW_OPTIONAL_NOTES = `### New UI Polish & Quick Themes
-Adds subtle accent glow customization for account cards and faster tray hover metrics.
+Adds refined monochrome controls, 1–4 keyboard quick-launch, and adaptive Windowed / Full-Screen architecture.
 
 ### Optional Maintenance
 All core isolation protections are already active on your current version — you may install now or update later.`;
@@ -38,6 +35,7 @@ export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<HubStateSnapshot | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<BottomDrawerMode>(null);
   const [previewUpdate, setPreviewUpdate] = useState<AppUpdateInfo | null>(() => {
     const param = new URLSearchParams(window.location.search).get('previewUpdate');
     if (param === 'mandatory' || param === 'optional') {
@@ -87,7 +85,7 @@ export const App: React.FC = () => {
       level: 'info',
       source: 'AUMID-SHELL',
       message:
-        'Verified 3 independent AppUserModelIDs (Antigravity.Account.1..3)',
+        'Verified 4 independent AppUserModelIDs (Antigravity.Account.1..4)',
     },
   ]);
 
@@ -336,11 +334,67 @@ export const App: React.FC = () => {
     });
   }, [snapshot?.appVersion]);
 
+  const handleToggleDrawer = useCallback((mode: Exclude<BottomDrawerMode, null>) => {
+    setDrawerMode((prev) => (prev === mode ? null : mode));
+  }, []);
+
+  const activeUpdate = previewUpdate ?? snapshot?.updateInfo ?? null;
+  const isUpdateModalOpen = Boolean(activeUpdate && activeUpdate.hasUpdate);
+
+  // Instant 1-4 keyboard quick-launch/focus + Escape drawer close
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape' && !isSettingsOpen && !isUpdateModalOpen && drawerMode) {
+        setDrawerMode(null);
+        return;
+      }
+
+      if (isSettingsOpen || isUpdateModalOpen || busyAction !== null || !snapshot) {
+        return;
+      }
+
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        const id = Number(e.key);
+        const acc = snapshot.accounts.find((a) => a.id === id);
+        if (!acc) return;
+        e.preventDefault();
+        if (acc.status === 'running') {
+          handleFocus(id);
+        } else {
+          handleLaunch(id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    snapshot,
+    busyAction,
+    isSettingsOpen,
+    isUpdateModalOpen,
+    drawerMode,
+    handleFocus,
+    handleLaunch,
+  ]);
+
   if (!snapshot) {
     return (
-      <div className="min-h-screen bg-[#08090d] flex items-center justify-center text-zinc-400 font-sans">
-        <div className="flex items-center gap-3 text-xs">
-          <div className="w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
+      <div className="carbon-shell items-center justify-center text-[#A6B0C2]">
+        <div className="flex items-center gap-3 text-xs font-mono">
+          <div className="w-4 h-4 rounded-full border-2 border-[#32C282] border-t-transparent animate-spin" />
           <span>Connecting to Antigravity Hub Orchestrator...</span>
         </div>
       </div>
@@ -352,155 +406,149 @@ export const App: React.FC = () => {
   ).length;
 
   return (
-    <div className="min-h-screen bg-[#08090d] text-zinc-100 flex flex-col justify-between relative selection:bg-sky-500/30 selection:text-sky-200">
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg glass-panel border border-white/[0.12] shadow-2xl text-xs font-medium animate-fade-in">
-          {toast.type === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span className="text-zinc-100">{toast.message}</span>
+    <div className="carbon-shell relative">
+      {/* Compact Command Top Bar */}
+      <header className="carbon-topbar">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="carbon-brand-mark"
+            title="Antigravity Multi-Account Hub"
+          >
+            <svg
+              viewBox="0 0 36 36"
+              className="w-5 h-5"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+            >
+              <polygon
+                points="18,16 29,20.5 18,25 7,20.5"
+                fill="#0D5C3F"
+                stroke="#188A5E"
+                strokeWidth="0.7"
+              />
+              <polygon
+                points="18,11 29,15.5 18,20 7,15.5"
+                fill="#22A972"
+                stroke="#43D396"
+                strokeWidth="0.7"
+              />
+              <polygon
+                points="18,6 29,10.5 18,15 7,10.5"
+                fill="#84E6B9"
+                stroke="#D1FAE5"
+                strokeWidth="0.7"
+              />
+              <circle cx="9.6" cy="29.5" r="1.75" fill="#94A3B8" />
+              <circle cx="15.2" cy="29.5" r="1.75" fill="#94A3B8" />
+              <circle cx="20.8" cy="29.5" r="1.75" fill="#94A3B8" />
+              <circle cx="26.4" cy="29.5" r="1.75" fill="#32C282" />
+            </svg>
+          </div>
+
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-[14.5px] font-semibold tracking-[-0.015em] text-[#F4F6FA] truncate">
+              Antigravity Hub
+            </h1>
+            <span className="font-mono text-[10.5px] font-medium text-[#8E99AD] px-1.5 py-0.5 rounded-[5px] bg-[#0E1117] border border-white/[0.08] shrink-0">
+              v{snapshot.appVersion || '1.2.0'}
+            </span>
+          </div>
         </div>
-      )}
 
-      {/* Main Container */}
-      <div className="relative z-10 w-full mx-auto px-4 sm:px-6 lg:px-8 py-3 space-y-3">
-        {/* Top Command Bar (Pro Studio Header) */}
-        <header className="glass-panel rounded-xl px-4 py-2.5 border border-white/[0.08] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-lg bg-[#0A131C] border border-emerald-500/70 flex items-center justify-center shadow-[0_0_14px_rgba(16,185,129,0.22)] shrink-0"
-              title="Antigravity Multi-Account Hub"
-            >
-              <svg
-                viewBox="0 0 36 36"
-                className="w-6 h-6"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                {/* Bottom layer (Deep Emerald) */}
-                <polygon
-                  points="18,16 29,20.5 18,25 7,20.5"
-                  fill="#047857"
-                  stroke="#059669"
-                  strokeWidth="0.7"
-                />
-                {/* Middle layer (Bright Emerald) */}
-                <polygon
-                  points="18,11 29,15.5 18,20 7,15.5"
-                  fill="#10B981"
-                  stroke="#34D399"
-                  strokeWidth="0.7"
-                />
-                {/* Top layer (Mint Highlight) */}
-                <polygon
-                  points="18,6 29,10.5 18,15 7,10.5"
-                  fill="#6EE7B7"
-                  stroke="#D1FAE5"
-                  strokeWidth="0.7"
-                />
-                {/* 3 Isolated Account Dots: Cyan, Violet, Amber */}
-                <circle cx="11.5" cy="29.5" r="2.2" fill="#38BDF8" />
-                <circle cx="18" cy="29.5" r="2.2" fill="#C084FC" />
-                <circle cx="24.5" cy="29.5" r="2.2" fill="#FBBF24" />
-              </svg>
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-sans font-semibold text-base sm:text-lg tracking-tight text-white">
-                  Antigravity Hub
-                </h1>
-                <span className="text-[10px] font-mono text-zinc-400 px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06]">
-                  v{snapshot.appVersion || '1.1.0'} • Win32 Shell Engine
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                3 isolated profiles • independent taskbar tiles • shared conversation brain
-              </p>
-            </div>
+        {/* Fleet Telemetry + Global Controls */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            className="carbon-fleet-pill hidden md:inline-flex"
+            title="Live aggregate telemetry across isolated accounts"
+          >
+            <span className="inline-flex items-center gap-1.5 text-[#F4F6FA] font-medium">
+              <span
+                className={`w-[7px] h-[7px] rounded-full ${
+                  runningCount > 0 ? 'bg-[#32C282]' : 'bg-[#64748B]'
+                }`}
+              />
+              {runningCount}/{snapshot.accounts.length} active
+            </span>
+            <span className="carbon-sep" />
+            <span>CPU {snapshot.totalCpuPercent.toFixed(1)}%</span>
+            <span className="carbon-sep" />
+            <span>RAM {snapshot.totalMemoryMb.toFixed(0)} MB</span>
           </div>
 
-          {/* Master Telemetry & Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Live Aggregate Telemetry Pill */}
-            <div className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-black/30 border border-white/[0.05] text-xs font-mono">
-              <span className="flex items-center gap-1.5 text-emerald-300">
-                <Activity className="w-3.5 h-3.5" />
-                {runningCount}/3 Active
-              </span>
-              <span className="text-zinc-700">|</span>
-              <span className="flex items-center gap-1 text-sky-300">
-                <Cpu className="w-3.5 h-3.5" />
-                {snapshot.totalCpuPercent.toFixed(1)}%
-              </span>
-              <span className="text-zinc-700">|</span>
-              <span className="flex items-center gap-1 text-violet-300">
-                <HardDrive className="w-3.5 h-3.5" />
-                {snapshot.totalMemoryMb.toFixed(0)} MB
-              </span>
-            </div>
+          <button
+            type="button"
+            onClick={() =>
+              runAction('launch-all', 'ORCHESTRATOR', () =>
+                hubBridge.launchAllInstances()
+              )
+            }
+            disabled={busyAction !== null}
+            className="carbon-btn carbon-btn-primary"
+          >
+            <Play className="w-3.5 h-3.5 fill-current ico-play" strokeWidth={1.75} />
+            <span>Launch All</span>
+          </button>
 
-            <button
-              onClick={() =>
-                runAction('launch-all', 'ORCHESTRATOR', () =>
-                  hubBridge.launchAllInstances()
-                )
-              }
-              disabled={busyAction !== null}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Rocket className="w-3.5 h-3.5" />
-              <span>Launch All</span>
-            </button>
+          <button
+            type="button"
+            onClick={() =>
+              runAction('kill-all', 'ORCHESTRATOR', () =>
+                hubBridge.terminateAllInstances()
+              )
+            }
+            disabled={busyAction !== null}
+            className="carbon-btn carbon-btn-danger"
+          >
+            <Square className="w-3 h-3 fill-current" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Terminate All</span>
+          </button>
 
-            <button
-              onClick={() =>
-                runAction('kill-all', 'ORCHESTRATOR', () =>
-                  hubBridge.terminateAllInstances()
-                )
-              }
-              disabled={busyAction !== null}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <OctagonX className="w-3.5 h-3.5" />
-              <span>Terminate All</span>
-            </button>
+          <button
+            type="button"
+            onClick={handleCheckUpdates}
+            disabled={busyAction !== null}
+            title="Check GitHub Releases for Antihub updates"
+            aria-label="Check for updates"
+            className="carbon-btn max-lg:w-8 max-lg:!px-0 relative"
+          >
+            <Download className="w-3.5 h-3.5 text-[#A6B0C2]" strokeWidth={1.75} />
+            <span className="hidden lg:inline">Updates</span>
+            {snapshot.updateInfo?.hasUpdate && (
+              <span className="w-1.5 h-1.5 rounded-full bg-[#32C282] absolute top-1.5 right-1.5" />
+            )}
+          </button>
 
-            <button
-              onClick={handleCheckUpdates}
-              disabled={busyAction !== null}
-              title="Check GitHub Releases for Antihub Updates"
-              className="btn-pro flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-            >
-              <Download className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">Updates</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            title="Hub Settings & Paths"
+            className="carbon-btn carbon-btn-icon"
+            aria-label="Settings"
+          >
+            <Settings className="w-[15px] h-[15px] text-[#A6B0C2]" strokeWidth={1.75} />
+          </button>
 
-            <button
-              onClick={() => setIsSettingsOpen(true)}
-              className="btn-pro flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Settings</span>
-            </button>
+          <button
+            type="button"
+            onClick={() =>
+              runAction('tray', 'SYSTEM-TRAY', () => hubBridge.minimizeToTray())
+            }
+            title="Minimize Hub to System Tray"
+            className="carbon-btn carbon-btn-icon"
+            aria-label="Minimize to tray"
+          >
+            <Minimize2 className="w-[15px] h-[15px] text-[#A6B0C2]" strokeWidth={1.75} />
+          </button>
+        </div>
+      </header>
 
-            <button
-              onClick={() =>
-                runAction('tray', 'SYSTEM-TRAY', () => hubBridge.minimizeToTray())
-              }
-              title="Minimize Hub to System Tray"
-              className="btn-pro p-1.5 rounded-lg cursor-pointer text-zinc-400 hover:text-zinc-200"
-            >
-              <Minimize2 className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
-
-        {/* PRIMARY HERO: 3 Account Instance Cards (Top of viewport!) */}
-        <section className="grid grid-cols-1 min-[900px]:grid-cols-3 gap-4 items-stretch">
+      {/* Main Content: 2×2 Compact Grid + Adaptive Lower Architecture */}
+      <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-[18px] py-3.5 flex flex-col gap-3.5">
+        <section
+          className="grid grid-cols-1 min-[720px]:grid-cols-2 gap-3.5 flex-none"
+          aria-label="Account profiles"
+        >
           {snapshot.accounts.map((account) => (
             <AccountCard
               key={account.id}
@@ -516,28 +564,50 @@ export const App: React.FC = () => {
           ))}
         </section>
 
-        {/* BOTTOM SECTION 1: Unified Agent Brain & Conversation Synchronizer */}
-        <SharedBrainBanner
-          brain={snapshot.brain}
-          isolateAgentRuntime={snapshot.config.isolateAgentRuntime ?? true}
-          onOpenSharedStorage={handleOpenSharedStorage}
-          onOptimizeSqlite={handleOptimizeSqlite}
-          onSyncWorkspaces={handleSyncWorkspaces}
-        />
-
-        {/* BOTTOM SECTION 2: Taskbar AUMID Separation & Event Stream */}
         <TaskbarArchitecturePanel
           accounts={snapshot.accounts}
           shortcutsReady={snapshot.shortcutsReady}
           logs={logs}
           onRegenerateShortcuts={handleRegenerateShortcuts}
         />
-      </div>
+      </main>
+
+      {/* Bottom Slide-Up Utility Drawer + Docked Status Bar */}
+      <SharedBrainBanner
+        brain={snapshot.brain}
+        accounts={snapshot.accounts}
+        shortcutsReady={snapshot.shortcutsReady}
+        isolateAgentRuntime={snapshot.config.isolateAgentRuntime ?? true}
+        drawerMode={drawerMode}
+        onToggleDrawer={handleToggleDrawer}
+        onOpenSharedStorage={handleOpenSharedStorage}
+        onOptimizeSqlite={handleOptimizeSqlite}
+        onSyncWorkspaces={handleSyncWorkspaces}
+        onRegenerateShortcuts={handleRegenerateShortcuts}
+      />
+
+      {/* Precision Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-12 right-4 z-50 flex items-center gap-2.5 px-3.5 py-2.5 rounded-[10px] bg-[#181C24] border border-white/[0.12] shadow-[0_14px_34px_rgba(0,0,0,0.55)] text-xs font-medium text-[#F4F6FA] max-w-[380px]"
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-[#E05252] shrink-0" strokeWidth={1.75} />
+          ) : toast.type === 'warn' ? (
+            <AlertTriangle className="w-4 h-4 text-[#D9A05B] shrink-0" strokeWidth={1.75} />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#32C282] shrink-0" strokeWidth={1.75} />
+          )}
+          <span className="truncate">{toast.message}</span>
+        </div>
+      )}
 
       {/* Settings & Paths Modal */}
       <SettingsModal
         config={snapshot.config}
-        appVersion={snapshot.appVersion || '1.1.0'}
+        appVersion={snapshot.appVersion || '1.2.0'}
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveConfig}
@@ -547,7 +617,7 @@ export const App: React.FC = () => {
 
       {/* GitHub Update Modal (Mandatory or Optional) */}
       <UpdateModal
-        update={previewUpdate ?? snapshot.updateInfo}
+        update={activeUpdate}
         isPreview={Boolean(previewUpdate)}
         onUpdateNow={handleInstallUpdate}
         onDismiss={handleDismissUpdate}

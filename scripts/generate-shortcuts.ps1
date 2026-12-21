@@ -90,6 +90,62 @@ function Test-DirDatabaseLocked([string]$dirPath) {
     return $false
 }
 
+function Ensure-HardLinkOrCopy([string]$dst, [string]$src) {
+    if (-not (Test-Path $src)) { return }
+    $parent = Split-Path -Parent $dst
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    if (Test-Path $dst) {
+        $srcItem = Get-Item $src -Force
+        $dstItem = Get-Item $dst -Force
+        # Check if already hard-linked by comparing FileIndex via fsutil or fast timestamp/size + link count
+        if ($dstItem.LinkType -eq "HardLink" -and $srcItem.Length -eq $dstItem.Length -and $srcItem.LastWriteTimeUtc -eq $dstItem.LastWriteTimeUtc) {
+            return
+        }
+        if ($dstItem.LastWriteTimeUtc -gt $srcItem.LastWriteTimeUtc) {
+            Copy-Item $dst $src -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item $dst -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Path $dst)) {
+        cmd /c mklink /H "$dst" "$src" > $null 2>&1
+        if (-not (Test-Path $dst)) {
+            Copy-Item $src $dst -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Sync-RealConfigDirectory([string]$accountConfigDir, [string]$realConfigDir) {
+    if (-not (Test-Path $realConfigDir)) { return }
+    Remove-JunctionSafely $accountConfigDir
+    if (-not (Test-Path $accountConfigDir)) {
+        New-Item -ItemType Directory -Path $accountConfigDir -Force | Out-Null
+    }
+    Get-ChildItem -Path $realConfigDir -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        Ensure-HardLinkOrCopy (Join-Path $accountConfigDir $_.Name) $_.FullName
+    }
+    Get-ChildItem -Path $realConfigDir -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $dstSub = Join-Path $accountConfigDir $_.Name
+        if ($_.Name -ieq "plugins") {
+            Remove-JunctionSafely $dstSub
+            if (-not (Test-Path $dstSub)) { New-Item -ItemType Directory -Path $dstSub -Force | Out-Null }
+            Merge-MissingDirectoryContents $dstSub $_.FullName
+            $srcPluginsRoot = $_.FullName
+            Get-ChildItem -Path $srcPluginsRoot -Directory -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $rel = $_.FullName.Substring($srcPluginsRoot.Length).TrimStart('\')
+                $d = Join-Path $dstSub $rel
+                Remove-JunctionSafely $d
+                if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+            }
+            Get-ChildItem -Path $srcPluginsRoot -File -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $rel = $_.FullName.Substring($srcPluginsRoot.Length).TrimStart('\')
+                Ensure-HardLinkOrCopy (Join-Path $dstSub $rel) $_.FullName
+            }
+        } else {
+            Ensure-DirectoryJunction $dstSub $_.FullName
+        }
+    }
+}
+
 function Ensure-DirectoryJunction([string]$link, [string]$target) {
     if (-not (Test-Path $target)) { return }
     if (Test-Path $link) {
@@ -121,7 +177,7 @@ $BaseSnippets = "$BaseUser\snippets"
 $BaseGlobal = "$BaseUser\globalStorage"
 $BaseAppStorage = "$BaseAntigravity\app_storage.json"
 
-for ($i = 1; $i -le 3; $i++) {
+for ($i = 1; $i -le 4; $i++) {
     $accDir = Join-Path $ProfilesRoot "Account$i"
     $userDir = Join-Path $accDir "User"
     $globalDir = Join-Path $userDir "globalStorage"
@@ -147,9 +203,10 @@ for ($i = 1; $i -le 3; $i++) {
     # while OAuth tokens remain isolated in Account{i}\Home\.gemini\jetski-standalone-oauth-token.
     Ensure-DirectoryJunction $accountAppDataDir $SharedAppDataDir
 
-    # 2. NTFS Junction for Shared Config & Projects (.gemini/config)
+    # 2. Real Config Directory with Hard-Linked Plugins & Root Configs (.gemini/config)
+    # Prevents Go filepath.EvalSymlinks failure on NTFS Junctions so custom theme wallpapers load in all accounts.
     if (Test-Path $RealConfig) {
-        Ensure-DirectoryJunction (Join-Path $geminiDir "config") $RealConfig
+        Sync-RealConfigDirectory (Join-Path $geminiDir "config") $RealConfig
     }
 
     # 3. NTFS Junction for Shared WorkspaceStorage (User/workspaceStorage)
@@ -479,17 +536,18 @@ namespace AntigravityShortcutBuilder
                 // Top layer (Bright Emerald-White)
                 drawLayer(92f, Color.FromArgb(255, 236, 253, 245), emeraldBright, 0.95f);
 
-                // Small 3-node status dots along bottom arc representing 3 concurrent accounts
-                int dotSize = 18;
-                int dotY = 204;
+                // Small 4-node status dots along bottom arc representing 4 concurrent accounts
+                int dotSize = 16;
+                int dotY = 205;
                 Color[] dotColors = new Color[]
                 {
                     Color.FromArgb(255, 56, 189, 248),  // Account 1 Cyan
                     Color.FromArgb(255, 167, 139, 250), // Account 2 Violet
-                    Color.FromArgb(255, 251, 191, 36)   // Account 3 Amber
+                    Color.FromArgb(255, 251, 191, 36),  // Account 3 Amber
+                    Color.FromArgb(255, 251, 113, 133)  // Account 4 Rose
                 };
-                int[] dotX = new int[] { 86, 119, 152 };
-                for (int i = 0; i < 3; i++)
+                int[] dotX = new int[] { 72, 104, 136, 168 };
+                for (int i = 0; i < 4; i++)
                 {
                     using (SolidBrush db = new SolidBrush(dotColors[i]))
                     {
@@ -669,15 +727,16 @@ namespace AntigravityShortcutBuilder
 
 Add-Type -TypeDefinition $CSharpSource -ReferencedAssemblies "System.Drawing"
 
-# 3. Generate Master Hub Icon & 3 Account Icons
+# 3. Generate Master Hub Icon & 4 Account Icons
 $MasterIcon = Join-Path $IconsDir "AntigravityHub.ico"
 [AntigravityShortcutBuilder.Builder]::GenerateHubMasterIcon($MasterIcon)
 Copy-Item $MasterIcon (Join-Path $RepoIconsDir "AntigravityHub.ico") -Force
 
 $AccountsMeta = @(
-    @{ Id = 1; Label = "Personal"; R = 56;  G = 189; B = 248; Aumid = "Antigravity.Account.1" },
-    @{ Id = 2; Label = "Work";     R = 167; G = 139; B = 250; Aumid = "Antigravity.Account.2" },
-    @{ Id = 3; Label = "Secondary";R = 251; G = 191; B = 36;  Aumid = "Antigravity.Account.3" }
+    @{ Id = 1; Label = "Personal";  R = 56;  G = 189; B = 248; Aumid = "Antigravity.Account.1" },
+    @{ Id = 2; Label = "Work";      R = 167; G = 139; B = 250; Aumid = "Antigravity.Account.2" },
+    @{ Id = 3; Label = "Secondary"; R = 251; G = 191; B = 36;  Aumid = "Antigravity.Account.3" },
+    @{ Id = 4; Label = "Sandbox";   R = 251; G = 113; B = 133; Aumid = "Antigravity.Account.4" }
 )
 
 foreach ($acc in $AccountsMeta) {
@@ -706,6 +765,119 @@ namespace AccountLauncher$id
     {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle hFile, out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+        private static bool AreSameNtfsFile(string pathA, string pathB)
+        {
+            if (!File.Exists(pathA) || !File.Exists(pathB)) return false;
+            try
+            {
+                using (var fsA = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var fsB = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    BY_HANDLE_FILE_INFORMATION infoA, infoB;
+                    if (GetFileInformationByHandle(fsA.SafeFileHandle, out infoA) &&
+                        GetFileInformationByHandle(fsB.SafeFileHandle, out infoB))
+                    {
+                        return infoA.VolumeSerialNumber == infoB.VolumeSerialNumber &&
+                               infoA.FileIndexHigh == infoB.FileIndexHigh &&
+                               infoA.FileIndexLow == infoB.FileIndexLow;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static void EnsureHardLinkOrCopy(string linkPath, string targetPath)
+        {
+            if (!IsSafePath(linkPath) || !IsSafePath(targetPath) || !File.Exists(targetPath)) return;
+            try
+            {
+                string fullLink = Path.GetFullPath(linkPath);
+                string fullTarget = Path.GetFullPath(targetPath);
+                if (string.Equals(fullLink, fullTarget, StringComparison.OrdinalIgnoreCase)) return;
+                if (File.Exists(fullLink))
+                {
+                    if (AreSameNtfsFile(fullLink, fullTarget)) return;
+                    if (File.GetLastWriteTimeUtc(fullLink) > File.GetLastWriteTimeUtc(fullTarget))
+                    {
+                        try { File.Copy(fullLink, fullTarget, true); } catch { }
+                    }
+                    try { File.Delete(fullLink); } catch { }
+                }
+                string parent = Path.GetDirectoryName(fullLink);
+                if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent)) Directory.CreateDirectory(parent);
+                if (!File.Exists(fullLink) && CreateHardLink(fullLink, fullTarget, IntPtr.Zero)) return;
+                File.Copy(fullTarget, fullLink, true);
+            }
+            catch { }
+        }
+
+        private static void SyncRealConfigDirectory(string accountConfigDir, string realConfigDir)
+        {
+            if (!IsSafePath(accountConfigDir) || !IsSafePath(realConfigDir) || !Directory.Exists(realConfigDir)) return;
+            try
+            {
+                string fullAccCfg = Path.GetFullPath(accountConfigDir);
+                string fullRealCfg = Path.GetFullPath(realConfigDir);
+                if (string.Equals(fullAccCfg, fullRealCfg, StringComparison.OrdinalIgnoreCase)) return;
+                RemoveJunctionSafely(fullAccCfg);
+                Directory.CreateDirectory(fullAccCfg);
+                foreach (string srcFile in Directory.GetFiles(fullRealCfg))
+                {
+                    EnsureHardLinkOrCopy(Path.Combine(fullAccCfg, Path.GetFileName(srcFile)), srcFile);
+                }
+                foreach (string srcSub in Directory.GetDirectories(fullRealCfg))
+                {
+                    string name = Path.GetFileName(srcSub);
+                    string dstSub = Path.Combine(fullAccCfg, name);
+                    if (string.Equals(name, "plugins", StringComparison.OrdinalIgnoreCase))
+                    {
+                        RemoveJunctionSafely(dstSub);
+                        Directory.CreateDirectory(dstSub);
+                        MergeMissingDirectoryContents(dstSub, srcSub);
+                        foreach (string dir in Directory.GetDirectories(srcSub, "*", SearchOption.AllDirectories))
+                        {
+                            string rel = dir.Substring(srcSub.Length).TrimStart('\\');
+                            string td = Path.Combine(dstSub, rel);
+                            RemoveJunctionSafely(td);
+                            Directory.CreateDirectory(td);
+                        }
+                        foreach (string file in Directory.GetFiles(srcSub, "*", SearchOption.AllDirectories))
+                        {
+                            string rel = file.Substring(srcSub.Length).TrimStart('\\');
+                            EnsureHardLinkOrCopy(Path.Combine(dstSub, rel), file);
+                        }
+                    }
+                    else
+                    {
+                        EnsureDirectoryJunction(dstSub, srcSub);
+                    }
+                }
+            }
+            catch { }
+        }
 
         private static readonly char[] ForbiddenShellChars = new char[] { '&', '|', '<', '>', '^', '%', '"', '\r', '\n', '\0' };
 
@@ -945,7 +1117,7 @@ namespace AccountLauncher$id
                     SanitizeOrphanedSubagents(sharedAppData);
                 }
 
-                if (Directory.Exists(realConfig)) EnsureDirectoryJunction(Path.Combine(geminiDir, "config"), realConfig);
+                if (Directory.Exists(realConfig)) SyncRealConfigDirectory(Path.Combine(geminiDir, "config"), realConfig);
                 if (Directory.Exists(mainWs)) EnsureDirectoryJunction(Path.Combine(profileDir, "User", "workspaceStorage"), mainWs);
                 if (Directory.Exists(mainSnippets)) EnsureDirectoryJunction(Path.Combine(profileDir, "User", "snippets"), mainSnippets);
 
@@ -1033,7 +1205,8 @@ namespace AccountLauncher$id
 
     if ($CopyToDesktop) {
         $desktopDir = [Environment]::GetFolderPath("Desktop")
-        if (Test-Path $desktopDir) {
+        if ([string]::IsNullOrWhiteSpace($desktopDir)) { $desktopDir = Join-Path $RealUserProfile "Desktop" }
+        if (-not [string]::IsNullOrWhiteSpace($desktopDir) -and (Test-Path $desktopDir)) {
             Copy-Item $shortcutPath (Join-Path $desktopDir $shortcutName) -Force
         }
     }
@@ -1077,7 +1250,8 @@ if ($hubExe -and (Test-Path $hubExe)) {
 
     if ($CopyToDesktop) {
         $desktopDir = [Environment]::GetFolderPath("Desktop")
-        if (Test-Path $desktopDir) {
+        if ([string]::IsNullOrWhiteSpace($desktopDir)) { $desktopDir = Join-Path $RealUserProfile "Desktop" }
+        if (-not [string]::IsNullOrWhiteSpace($desktopDir) -and (Test-Path $desktopDir)) {
             Copy-Item $hubShortcutPath (Join-Path $desktopDir $hubShortcutName) -Force
         }
     }
@@ -1094,5 +1268,5 @@ if ($smFolder) {
 }
 
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host " All 3 AUMID Shortcuts & Isolated Profiles Ready!              " -ForegroundColor Green
+Write-Host " All 4 AUMID Shortcuts & Isolated Profiles Ready!              " -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Cyan

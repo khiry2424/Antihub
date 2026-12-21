@@ -2,148 +2,228 @@ import React from 'react';
 import {
   Database,
   FolderOpen,
-  Lock,
-  Unlock,
-  Sparkles,
-  RefreshCw,
-  CheckCircle2,
   Layers,
-  HardDrive,
+  RefreshCw,
+  Shield,
 } from 'lucide-react';
-import { SharedBrainTelemetry } from '../types/hub';
+import { AccountInstance, SharedBrainTelemetry } from '../types/hub';
+
+export type BottomDrawerMode = 'brain' | 'aumid' | null;
 
 interface SharedBrainBannerProps {
   brain: SharedBrainTelemetry;
+  accounts: AccountInstance[];
+  shortcutsReady: boolean;
   isolateAgentRuntime?: boolean;
+  drawerMode: BottomDrawerMode;
+  onToggleDrawer: (mode: Exclude<BottomDrawerMode, null>) => void;
   onOpenSharedStorage: () => void;
   onOptimizeSqlite: () => void;
   onSyncWorkspaces: () => void;
+  onRegenerateShortcuts: () => void;
 }
 
-export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(({
-  brain,
-  isolateAgentRuntime = true,
-  onOpenSharedStorage,
-  onOptimizeSqlite,
-  onSyncWorkspaces,
-}) => {
-  return (
-    <div className="glass-panel rounded-xl p-3.5 sm:p-4 border border-white/[0.08] relative overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3.5">
-        {/* Left: Identity + Path */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center shrink-0 text-sky-400">
-            <Database className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-sans font-semibold text-sm text-zinc-100">
-                {isolateAgentRuntime
-                  ? 'Shared Chats, Brain, Skills & Config · Subagent Guard'
-                  : 'Unified Agent Brain & Conversation Synchronizer'}
-              </h2>
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border shrink-0 ${
-                  isolateAgentRuntime
-                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
-                    : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-                }`}
-              >
-                <CheckCircle2 className="w-2.5 h-2.5" />
-                {isolateAgentRuntime ? 'SUBAGENT GUARD' : 'UNPROTECTED'}
-              </span>
+export const SharedBrainBanner: React.FC<SharedBrainBannerProps> = React.memo(
+  ({
+    brain,
+    accounts,
+    shortcutsReady,
+    isolateAgentRuntime = true,
+    drawerMode,
+    onToggleDrawer,
+    onOpenSharedStorage,
+    onOptimizeSqlite,
+    onSyncWorkspaces,
+    onRegenerateShortcuts,
+  }) => {
+    return (
+      <>
+        {/* Smooth Slide-Up Utility Drawer (Apple drawer curve) */}
+        <div
+          className={`carbon-drawer ${drawerMode ? 'open' : ''}`}
+          aria-live="polite"
+        >
+          {drawerMode === 'brain' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-[13px] font-semibold text-[#F4F6FA]">
+                    Shared Brain &amp; Subagent Guard
+                  </h2>
+                  <p
+                    className="font-mono text-[11px] text-[#8E99AD] mt-0.5 truncate"
+                    title={brain.appDataDir}
+                  >
+                    {brain.appDataDir}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onSyncWorkspaces}
+                    className="carbon-btn !h-7 text-[11.5px]"
+                  >
+                    <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                    <span>Sync</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOptimizeSqlite}
+                    className="carbon-btn !h-7 text-[11.5px]"
+                  >
+                    <Database className="w-3 h-3" strokeWidth={1.75} />
+                    <span>Verify WAL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenSharedStorage}
+                    className="carbon-btn !h-7 text-[11.5px]"
+                  >
+                    <FolderOpen className="w-3 h-3" strokeWidth={1.75} />
+                    <span>Open Folder</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-[#A6B0C2] tabular-nums">
+                <span>
+                  Conversations:{' '}
+                  <strong className="text-[#F4F6FA]">
+                    {brain.conversationCount.toLocaleString()}
+                  </strong>
+                </span>
+                <span>
+                  Brain Contexts:{' '}
+                  <strong className="text-[#F4F6FA]">
+                    {brain.brainFolderCount.toLocaleString()}
+                  </strong>
+                </span>
+                <span>
+                  SQLite Size:{' '}
+                  <strong className="text-[#F4F6FA]">
+                    {brain.dbSizeMb.toFixed(2)} MB
+                  </strong>
+                </span>
+                <span className="text-[#84E6B9]">
+                  {isolateAgentRuntime
+                    ? 'Subagent Guard: Active'
+                    : 'Subagent Guard: Off'}
+                </span>
+              </div>
             </div>
-            <p
-              className="text-[11px] text-zinc-400 font-mono mt-0.5 truncate max-w-lg"
-              title={brain.appDataDir}
+          )}
+
+          {drawerMode === 'aumid' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-[#F4F6FA]">
+                  Taskbar AUMID Separation &amp; Shortcuts
+                </h2>
+                <button
+                  type="button"
+                  onClick={onRegenerateShortcuts}
+                  className="carbon-btn !h-7 text-[11.5px]"
+                >
+                  Rebuild Shortcuts
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
+                {accounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="px-2.5 py-2 rounded-lg bg-[#0E1117] border border-[rgba(235,242,255,0.07)]"
+                  >
+                    <div className="flex items-center justify-between gap-1 font-semibold text-[#F4F6FA]">
+                      <span className="truncate">
+                        #{acc.id} {acc.label}
+                      </span>
+                      <span className="text-[#84E6B9] font-medium shrink-0">
+                        {shortcutsReady ? 'Unstacked' : 'Ready'}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10.5px] text-[#8E99AD] mt-0.5 truncate">
+                      {acc.aumid}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Docked Bottom Utility Status Bar */}
+        <footer className="carbon-statusbar">
+          <div className="flex items-center gap-3 min-w-0 tabular-nums">
+            <span
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap font-medium ${
+                isolateAgentRuntime ? 'text-[#84E6B9]' : 'text-[#ECC384]'
+              }`}
             >
-              {isolateAgentRuntime
-                ? `Shared Chats/Brain/Skills: ${brain.appDataDir}`
-                : `Shared Root: ${brain.appDataDir}`}
-            </p>
-          </div>
-        </div>
+              <Shield className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span>
+                {isolateAgentRuntime ? 'Subagent Guard' : 'Guard Off'}
+              </span>
+            </span>
 
-        {/* Middle: Metrics in sleek horizontal chips */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="px-2.5 py-1 rounded-md bg-black/30 border border-white/[0.05] flex items-center gap-1.5 shrink-0">
-            <Sparkles className="w-3 h-3 text-sky-400" />
-            <span className="text-zinc-400 text-[11px]">Conversations:</span>
-            <span className="font-mono font-semibold text-zinc-200 text-xs">
-              {brain.conversationCount}
+            <span className="carbon-sep" aria-hidden="true" />
+
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] text-[#A6B0C2] truncate">
+              <Database className="w-3.5 h-3.5 shrink-0 text-[#8E99AD]" strokeWidth={1.75} />
+              <span className="truncate">
+                {brain.conversationCount.toLocaleString()} chats ·{' '}
+                {brain.brainFolderCount.toLocaleString()} contexts ·{' '}
+                {brain.dbSizeMb.toFixed(2)} MB{' '}
+                {brain.isLocked ? 'Busy' : 'WAL'}
+              </span>
             </span>
           </div>
 
-          <div className="px-2.5 py-1 rounded-md bg-black/30 border border-white/[0.05] flex items-center gap-1.5 shrink-0">
-            <Layers className="w-3 h-3 text-violet-400" />
-            <span className="text-zinc-400 text-[11px]">Brain Contexts:</span>
-            <span className="font-mono font-semibold text-zinc-200 text-xs">
-              {brain.brainFolderCount}
-            </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onSyncWorkspaces}
+              className="carbon-sb-btn"
+              title="Synchronize settings, workspaces, and hard-linked plugins across all accounts"
+            >
+              <RefreshCw className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>Sync</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOptimizeSqlite}
+              className="carbon-sb-btn"
+              title="Verify SQLite WAL journal integrity"
+            >
+              <Database className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Verify WAL</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleDrawer('brain')}
+              aria-expanded={drawerMode === 'brain'}
+              className="carbon-sb-btn"
+              title="Inspect shared storage details"
+            >
+              <FolderOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>Storage</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleDrawer('aumid')}
+              aria-expanded={drawerMode === 'aumid'}
+              className="carbon-sb-btn"
+              title="Inspect Windows Taskbar AUMID shortcuts"
+            >
+              <Layers className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>AUMID</span>
+            </button>
           </div>
-
-          <div className="px-2.5 py-1 rounded-md bg-black/30 border border-white/[0.05] flex items-center gap-1.5 shrink-0">
-            <HardDrive className="w-3 h-3 text-emerald-400" />
-            <span className="text-zinc-400 text-[11px]">DB Size:</span>
-            <span className="font-mono font-semibold text-zinc-200 text-xs">
-              {brain.dbSizeMb.toFixed(2)} MB
-            </span>
-          </div>
-
-          <div
-            className={`px-2.5 py-1 rounded-md border flex items-center gap-1.5 text-[11px] shrink-0 ${
-              brain.isLocked
-                ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
-                : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
-            }`}
-          >
-            {brain.isLocked ? (
-              <>
-                <Lock className="w-3 h-3 text-amber-400" />
-                <span className="font-mono font-medium">
-                  Busy (PID {brain.lockHolderPid || 'Active'})
-                </span>
-              </>
-            ) : (
-              <>
-                <Unlock className="w-3 h-3 text-emerald-400" />
-                <span className="font-mono font-medium">
-                  {brain.walModeActive ? 'WAL Mode Active' : 'Unlocked'}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <button
-            onClick={onSyncWorkspaces}
-            className="btn-pro flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer"
-            title="Synchronize settings, snippets, and project paths across accounts"
-          >
-            <RefreshCw className="w-3 h-3 text-sky-400 shrink-0" />
-            <span>Sync Workspaces</span>
-          </button>
-
-          <button
-            onClick={onOptimizeSqlite}
-            className="btn-pro flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer"
-            title="Verify SQLite WAL journal integrity & clear stale locks"
-          >
-            <Database className="w-3 h-3 text-emerald-400 shrink-0" />
-            <span>Verify Lock</span>
-          </button>
-
-          <button
-            onClick={onOpenSharedStorage}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 transition-all cursor-pointer"
-          >
-            <FolderOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>Open Storage</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-});
+        </footer>
+      </>
+    );
+  }
+);

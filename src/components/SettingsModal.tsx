@@ -46,7 +46,13 @@ const PathField: React.FC<PathFieldProps> = ({
 
   return (
     <div>
-      <label className={compact ? 'block text-[10px] text-zinc-400 mb-0.5' : 'block text-zinc-400 mb-1 text-[11px]'}>
+      <label
+        className={
+          compact
+            ? 'block text-[10.5px] text-[#8E99AD] mb-1'
+            : 'block text-[11.5px] text-[#A6B0C2] mb-1'
+        }
+      >
         {label}
       </label>
       <div className="flex items-center gap-1.5">
@@ -56,8 +62,8 @@ const PathField: React.FC<PathFieldProps> = ({
           onChange={(e) => onChange(e.target.value)}
           className={
             compact
-              ? 'flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-white/[0.08] text-zinc-200 font-mono text-[11px] focus:outline-none focus:border-sky-500/60'
-              : 'flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-black/40 border border-white/[0.08] font-mono text-zinc-200 focus:outline-none focus:border-sky-500/60'
+              ? 'flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-[#0E1117] border border-white/[0.09] text-[#F4F6FA] font-mono text-[11px] focus:outline-none focus:border-white/[0.28]'
+              : 'flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#0E1117] border border-white/[0.09] font-mono text-[11.5px] text-[#F4F6FA] focus:outline-none focus:border-white/[0.28]'
           }
         />
         <button
@@ -66,12 +72,12 @@ const PathField: React.FC<PathFieldProps> = ({
           title={dialogTitle}
           className={
             compact
-              ? 'shrink-0 p-1.5 rounded bg-white/[0.05] hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-500/40 text-zinc-300 hover:text-sky-300 transition-colors cursor-pointer'
-              : 'shrink-0 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-500/40 text-zinc-300 hover:text-sky-300 transition-colors cursor-pointer flex items-center gap-1'
+              ? 'carbon-btn !h-[30px] !w-[30px] !p-0 shrink-0'
+              : 'carbon-btn !h-[32px] text-[11.5px] shrink-0'
           }
         >
-          <FolderOpen className="w-3.5 h-3.5" />
-          {!compact && <span className="text-[11px]">Browse</span>}
+          <FolderOpen className="w-3.5 h-3.5 text-[#A6B0C2]" strokeWidth={1.75} />
+          {!compact && <span>Browse</span>}
         </button>
       </div>
     </div>
@@ -80,7 +86,7 @@ const PathField: React.FC<PathFieldProps> = ({
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
-  appVersion = '1.1.0',
+  appVersion = '1.2.0',
   isOpen,
   onClose,
   onSave,
@@ -94,6 +100,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setDraft(structuredClone(config));
     }
   }, [isOpen, config]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -111,31 +126,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="glass-panel w-full max-w-2xl rounded-xl border border-white/[0.1] shadow-2xl overflow-hidden bg-[#0c0e15]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl rounded-[14px] bg-[#13161D] border border-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_24px_64px_rgba(0,0,0,0.75)] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.07] bg-[#161A23]">
           <div className="flex items-center gap-2">
-            <Settings className="w-4 h-4 text-sky-400" />
-            <h2 className="font-sans font-semibold text-sm sm:text-base text-zinc-100">
-              Hub Settings & Paths
+            <Settings className="w-4 h-4 text-[#A6B0C2]" strokeWidth={1.75} />
+            <h2 className="font-sans font-semibold text-sm sm:text-[15px] text-[#F4F6FA]">
+              Hub Settings &amp; Paths
             </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer"
+            aria-label="Close settings"
+            className="carbon-btn carbon-btn-icon !w-7 !h-7"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
+        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto overscroll-contain text-xs">
           {/* Core Executable & Shared Brain Paths */}
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
-              <FolderCog className="w-3.5 h-3.5" />
-              <span>Core Executable & Storage Paths</span>
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#F4F6FA]">
+              <FolderCog className="w-3.5 h-3.5 text-[#A6B0C2]" strokeWidth={1.75} />
+              <span>Core Executable &amp; Storage Paths</span>
             </div>
 
             <PathField
@@ -174,38 +196,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Sync & Windows Integration Toggles */}
-          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-violet-300">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Workspace Sync & Windows Shell Options</span>
+          <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#F4F6FA]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#32C282]" strokeWidth={1.75} />
+              <span>Workspace Sync &amp; Windows Shell Options</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] cursor-pointer hover:border-white/[0.12] transition-colors">
                 <input
                   type="checkbox"
                   checked={draft.syncUserSettings}
                   onChange={(e) =>
                     setDraft({ ...draft, syncUserSettings: e.target.checked })
                   }
-                  className="rounded border-zinc-700 text-sky-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-300">Sync VS Code settings.json</span>
+                <span className="text-[#CBD2DE]">Sync VS Code settings.json</span>
               </label>
 
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] cursor-pointer hover:border-white/[0.12] transition-colors">
                 <input
                   type="checkbox"
                   checked={draft.syncKeybindings}
                   onChange={(e) =>
                     setDraft({ ...draft, syncKeybindings: e.target.checked })
                   }
-                  className="rounded border-zinc-700 text-sky-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-300">Sync keybindings.json</span>
+                <span className="text-[#CBD2DE]">Sync keybindings.json</span>
               </label>
 
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] cursor-pointer hover:border-white/[0.12] transition-colors">
                 <input
                   type="checkbox"
                   checked={draft.autoStampWindowAumid}
@@ -215,12 +237,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       autoStampWindowAumid: e.target.checked,
                     })
                   }
-                  className="rounded border-zinc-700 text-sky-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-300">Auto-stamp HWND Taskbar AUMID</span>
+                <span className="text-[#CBD2DE]">Auto-stamp HWND Taskbar AUMID</span>
               </label>
 
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] cursor-pointer hover:border-white/[0.12] transition-colors">
                 <input
                   type="checkbox"
                   checked={draft.minimizeToTrayOnClose}
@@ -230,12 +252,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       minimizeToTrayOnClose: e.target.checked,
                     })
                   }
-                  className="rounded border-zinc-700 text-sky-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-300">Minimize to Tray on close [X]</span>
+                <span className="text-[#CBD2DE]">Minimize to Tray on close [X]</span>
               </label>
 
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-emerald-500/20 cursor-pointer sm:col-span-2">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-[#32C282]/30 cursor-pointer sm:col-span-2">
                 <input
                   type="checkbox"
                   checked={draft.isolateAgentRuntime ?? true}
@@ -245,14 +267,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       isolateAgentRuntime: e.target.checked,
                     })
                   }
-                  className="rounded border-zinc-700 text-emerald-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-200">
-                  Isolate per-account daemon, OAuth quota & guard against cross-account subagent resume (Recommended — keeps all chats, brain, skills & plugins shared)
+                <span className="text-[#F4F6FA]">
+                  Isolate per-account daemon, OAuth quota &amp; guard against cross-account subagent resume (Recommended — keeps all chats, brain, skills &amp; plugins shared)
                 </span>
               </label>
 
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-black/25 border border-white/[0.04] cursor-pointer sm:col-span-2">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] cursor-pointer hover:border-white/[0.12] transition-colors sm:col-span-2">
                 <input
                   type="checkbox"
                   checked={draft.hideChildTrayIcons ?? true}
@@ -262,9 +284,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       hideChildTrayIcons: e.target.checked,
                     })
                   }
-                  className="rounded border-zinc-700 text-sky-500 focus:ring-0"
+                  className="rounded border-white/20 accent-[#32C282]"
                 />
-                <span className="text-zinc-300">
+                <span className="text-[#CBD2DE]">
                   Single Hub Tray Mode (hide duplicate Antigravity tray icons)
                 </span>
               </label>
@@ -272,19 +294,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Account Labels & Badges */}
-          <div className="pt-2 border-t border-white/[0.06] space-y-3">
-            <span className="text-xs font-semibold text-zinc-300">
-              Account Labels & Default Workspaces
+          <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+            <span className="text-xs font-semibold text-[#F4F6FA]">
+              Account Labels &amp; Default Workspaces
             </span>
 
             <div className="space-y-2">
               {draft.accounts.map((acc) => (
                 <div
                   key={acc.id}
-                  className="p-2.5 rounded-lg bg-black/25 border border-white/[0.04] grid grid-cols-1 sm:grid-cols-3 gap-2"
+                  className="p-2.5 rounded-lg bg-[#0E1117] border border-white/[0.06] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
                   <div>
-                    <label className="block text-[10px] text-zinc-400 mb-0.5">
+                    <label className="block text-[10.5px] text-[#8E99AD] mb-1">
                       Account #{acc.id} Label
                     </label>
                     <input
@@ -293,13 +315,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         updateAccountField(acc.id, 'label', e.target.value)
                       }
-                      className="w-full px-2 py-1 rounded bg-black/40 border border-white/[0.08] text-zinc-200"
+                      className="w-full px-2.5 py-1.5 rounded-md bg-[#14171F] border border-white/[0.09] text-[#F4F6FA] text-xs focus:outline-none focus:border-white/[0.28]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[10px] text-zinc-400 mb-0.5">
-                      Badge Text
+                    <label className="block text-[10.5px] text-[#8E99AD] mb-1">
+                      Role Tag
                     </label>
                     <input
                       type="text"
@@ -307,7 +329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         updateAccountField(acc.id, 'badgeText', e.target.value)
                       }
-                      className="w-full px-2 py-1 rounded bg-black/40 border border-white/[0.08] text-zinc-200 font-mono text-[11px]"
+                      className="w-full px-2.5 py-1.5 rounded-md bg-[#14171F] border border-white/[0.09] text-[#F4F6FA] font-mono text-[11px] focus:outline-none focus:border-white/[0.28]"
                     />
                   </div>
 
@@ -327,12 +349,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* GitHub Auto-Update Controls */}
-          <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="text-xs font-semibold text-zinc-300">
+              <span className="text-xs font-semibold text-[#F4F6FA]">
                 GitHub Auto-Updater (v{appVersion})
               </span>
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-[11px] text-[#8E99AD] mt-0.5">
                 Checks khiry2424/Antihub Releases for mandatory &amp; optional updates.
               </p>
             </div>
@@ -345,7 +367,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClose();
                       onPreviewUpdate(true);
                     }}
-                    className="btn-pro px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                    className="carbon-btn !h-7 text-[11.5px]"
                   >
                     Preview Required
                   </button>
@@ -355,7 +377,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClose();
                       onPreviewUpdate(false);
                     }}
-                    className="btn-pro px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                    className="carbon-btn !h-7 text-[11.5px]"
                   >
                     Preview Optional
                   </button>
@@ -365,7 +387,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onCheckUpdates}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 cursor-pointer"
+                  className="carbon-btn !h-7 text-[11.5px]"
                 >
                   Check Now
                 </button>
@@ -375,24 +397,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-white/[0.06] bg-black/20">
-          <button
-            onClick={onClose}
-            className="btn-pro px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-white/[0.07] bg-[#11141B]">
+          <button type="button" onClick={onClose} className="carbon-btn">
             Cancel
           </button>
           <button
+            type="button"
             onClick={() => {
               onSave({
                 ...draft,
-                pollIntervalMs: Math.min(60000, Math.max(500, Number(draft.pollIntervalMs) || 1500)),
+                pollIntervalMs: Math.min(
+                  60000,
+                  Math.max(500, Number(draft.pollIntervalMs) || 1500)
+                ),
               });
               onClose();
             }}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer"
+            className="carbon-btn carbon-btn-primary"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Save Settings</span>
           </button>
         </div>

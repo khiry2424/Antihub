@@ -1,11 +1,11 @@
 export type AccountStatus = 'running' | 'stopped' | 'starting' | 'stopping';
 
 export interface AccountInstance {
-  id: number; // 1 | 2 | 3
-  label: string; // e.g., "Personal", "Work", "Secondary"
-  badgeText: string; // e.g., "PRIMARY", "ENTERPRISE", "SANDBOX"
-  accentColor: 'cyan' | 'violet' | 'amber';
-  aumid: string; // "Antigravity.Account.1" | "Antigravity.Account.2" | "Antigravity.Account.3"
+  id: number; // 1 | 2 | 3 | 4
+  label: string; // e.g., "Personal", "Work", "Secondary", "Sandbox"
+  badgeText: string; // e.g., "PRIMARY", "ENTERPRISE", "RESEARCH", "EXTRA"
+  accentColor: 'cyan' | 'violet' | 'amber' | 'rose';
+  aumid: string; // "Antigravity.Account.1" .. "Antigravity.Account.4"
   profileDir: string; // "%APPDATA%\\Antigravity-Profiles\\Account1"
   shortcutPath: string; // "%APPDATA%\\Antigravity-Profiles\\Shortcuts\\Antigravity - Account 1.lnk"
   iconPath: string;
@@ -55,7 +55,7 @@ export interface HubConfig {
     id: number;
     label: string;
     badgeText: string;
-    accentColor: 'cyan' | 'violet' | 'amber';
+    accentColor: 'cyan' | 'violet' | 'amber' | 'rose';
     defaultWorkspace: string;
   }[];
 }

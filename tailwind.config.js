@@ -5,22 +5,19 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', '"Outfit"', 'system-ui', 'sans-serif'],
-        display: ['"Outfit"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', '"Geist Mono"', 'Consolas', 'monospace'],
+        sans: ['"Figtree"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        display: ['"Figtree"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'Consolas', 'ui-monospace', 'monospace'],
       },
       colors: {
-        hub: {
-          bg: '#060911',
-          surface: '#0C1220',
-          card: '#101829',
-          border: '#1E293B',
-          accent: '#38BDF8',
+        carbon: {
+          bg: '#0A0C10',
+          surface: '#14171F',
+          elevated: '#1B1F28',
+          recessed: '#0E1117',
+          dock: '#11141B',
+          accent: '#32C282',
         },
-      },
-      boxShadow: {
-        glass: '0 8px 32px 0 rgba(0, 0, 0, 0.45)',
-        glow: '0 0 24px -4px rgba(56, 189, 248, 0.25)',
       },
     },
   },

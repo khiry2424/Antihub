@@ -67,6 +67,27 @@ namespace AntigravityHub
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle hFile, out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
         [DllImport("user32.dll")]
@@ -317,7 +338,7 @@ namespace AntigravityHub
 
     public class HubOrchestrator
     {
-        public const string AppVersion = "1.1.1";
+        public const string AppVersion = "1.2.0";
         private const string GithubLatestReleaseApi = "https://api.github.com/repos/khiry2424/Antihub/releases/latest";
         private static readonly HttpClient UpdateHttpClient = CreateUpdateHttpClient();
         private static readonly Guid AppUserModelGuid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
@@ -351,7 +372,8 @@ namespace AntigravityHub
         private DateTime _lastBrainCheckUtc = DateTime.MinValue;
         private volatile bool _envEnsured = false;
 
-        public static bool IsValidAccountId(int accountId) => accountId >= 1 && accountId <= 3;
+        public const int MaxAccounts = 4;
+        public static bool IsValidAccountId(int accountId) => accountId >= 1 && accountId <= MaxAccounts;
 
         private static readonly char[] ForbiddenShellChars = { '&', '|', '<', '>', '^', '%', '"', '\r', '\n', '\0' };
 
@@ -391,10 +413,38 @@ namespace AntigravityHub
             {
                 cfg.AntigravityExePath = Path.Combine(GetRealLocalAppData(), "Programs", "Antigravity", "Antigravity.exe");
             }
-            if (cfg.Accounts == null || cfg.Accounts.Count != 3)
+            if (cfg.Accounts == null || cfg.Accounts.Count == 0)
             {
                 cfg.Accounts = _config?.Accounts ?? new List<AccountConfigItem>();
             }
+            string fallbackWs = string.IsNullOrWhiteSpace(cfg.DefaultWorkspaceDir)
+                ? Environment.CurrentDirectory
+                : cfg.DefaultWorkspaceDir;
+            var defaultTemplates = new (int Id, string Label, string Badge, string Color)[]
+            {
+                (1, "Personal", "PRIMARY", "cyan"),
+                (2, "Work", "ENTERPRISE", "violet"),
+                (3, "Secondary", "RESEARCH", "amber"),
+                (4, "Sandbox", "EXTRA", "rose"),
+            };
+            foreach (var tpl in defaultTemplates)
+            {
+                if (!cfg.Accounts.Any(a => a.Id == tpl.Id))
+                {
+                    cfg.Accounts.Add(new AccountConfigItem
+                    {
+                        Id = tpl.Id,
+                        Label = tpl.Label,
+                        BadgeText = tpl.Badge,
+                        AccentColor = tpl.Color,
+                        DefaultWorkspace = fallbackWs
+                    });
+                }
+            }
+            cfg.Accounts = cfg.Accounts
+                .Where(a => IsValidAccountId(a.Id))
+                .OrderBy(a => a.Id)
+                .ToList();
             return cfg;
         }
 
@@ -466,12 +516,18 @@ namespace AntigravityHub
                 try
                 {
                     var loaded = JsonSerializer.Deserialize<HubConfig>(File.ReadAllText(_configFilePath));
-                    if (loaded != null && loaded.Accounts.Count == 3)
+                    if (loaded != null && loaded.Accounts != null && loaded.Accounts.Count >= 1)
                     {
+                        int originalCount = loaded.Accounts.Count;
                         loaded = NormalizeConfig(loaded);
+                        bool needsSave = originalCount != loaded.Accounts.Count;
                         if (loaded.SharedAppDataDir.Contains("Antigravity-Profiles", StringComparison.OrdinalIgnoreCase))
                         {
                             loaded.SharedAppDataDir = Path.Combine(GetRealUserProfile(), ".gemini", "antigravity");
+                            needsSave = true;
+                        }
+                        if (needsSave)
+                        {
                             SaveConfig(loaded);
                         }
                         return loaded;
@@ -505,6 +561,7 @@ namespace AntigravityHub
                     new() { Id = 1, Label = "Personal", BadgeText = "PRIMARY", AccentColor = "cyan", DefaultWorkspace = defaultWs },
                     new() { Id = 2, Label = "Work", BadgeText = "ENTERPRISE", AccentColor = "violet", DefaultWorkspace = defaultWs },
                     new() { Id = 3, Label = "Secondary", BadgeText = "RESEARCH", AccentColor = "amber", DefaultWorkspace = defaultWs },
+                    new() { Id = 4, Label = "Sandbox", BadgeText = "EXTRA", AccentColor = "rose", DefaultWorkspace = defaultWs },
                 }
             };
 
@@ -726,6 +783,128 @@ namespace AntigravityHub
             catch { }
         }
 
+        private static bool AreSameNtfsFile(string pathA, string pathB)
+        {
+            if (!File.Exists(pathA) || !File.Exists(pathB)) return false;
+            try
+            {
+                using var fsA = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var fsB = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (Win32Native.GetFileInformationByHandle(fsA.SafeFileHandle, out var infoA) &&
+                    Win32Native.GetFileInformationByHandle(fsB.SafeFileHandle, out var infoB))
+                {
+                    return infoA.VolumeSerialNumber == infoB.VolumeSerialNumber &&
+                           infoA.FileIndexHigh == infoB.FileIndexHigh &&
+                           infoA.FileIndexLow == infoB.FileIndexLow;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static void EnsureHardLinkOrCopy(string linkPath, string targetPath, bool syncNewerBackToTarget = true)
+        {
+            if (!IsSafeWindowsPath(linkPath) || !IsSafeWindowsPath(targetPath) || !File.Exists(targetPath))
+                return;
+
+            try
+            {
+                string fullLink = Path.GetFullPath(linkPath);
+                string fullTarget = Path.GetFullPath(targetPath);
+                if (string.Equals(fullLink, fullTarget, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (File.Exists(fullLink))
+                {
+                    if (AreSameNtfsFile(fullLink, fullTarget))
+                        return; // Already NTFS hard-linked
+
+                    if (syncNewerBackToTarget && File.GetLastWriteTimeUtc(fullLink) > File.GetLastWriteTimeUtc(fullTarget))
+                    {
+                        try { File.Copy(fullLink, fullTarget, overwrite: true); } catch { }
+                    }
+
+                    try { File.Delete(fullLink); } catch { }
+                }
+
+                string? parent = Path.GetDirectoryName(fullLink);
+                if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+                    Directory.CreateDirectory(parent);
+
+                if (!File.Exists(fullLink) && Win32Native.CreateHardLink(fullLink, fullTarget, IntPtr.Zero))
+                    return;
+
+                // Cross-volume or locked fallback: copy if changed
+                CopyFileIfChanged(fullTarget, fullLink);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Mirrors ~/.gemini/config as a real directory with real plugins/ subdirectories and NTFS hard-linked files
+        /// (no directory junctions along the plugins/ path) so Antigravity's Go filepath.EvalSymlinks theme wallpaper
+        /// validation succeeds for all custom theme plugins while staying live-synced with zero extra disk usage.
+        /// </summary>
+        public static void SyncRealConfigDirectory(string accountConfigDir, string realConfigDir)
+        {
+            if (!IsSafeWindowsPath(accountConfigDir) || !IsSafeWindowsPath(realConfigDir) || !Directory.Exists(realConfigDir))
+                return;
+
+            try
+            {
+                string fullAccCfg = Path.GetFullPath(accountConfigDir);
+                string fullRealCfg = Path.GetFullPath(realConfigDir);
+                if (string.Equals(fullAccCfg, fullRealCfg, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                RemoveJunctionSafely(fullAccCfg);
+                Directory.CreateDirectory(fullAccCfg);
+
+                // 1. Root config files (config.json, GEMINI.md, hooks.json, mcp_config.json, .migrated, ...)
+                foreach (string srcFile in Directory.GetFiles(fullRealCfg))
+                {
+                    string dstFile = Path.Combine(fullAccCfg, Path.GetFileName(srcFile));
+                    EnsureHardLinkOrCopy(dstFile, srcFile, syncNewerBackToTarget: true);
+                }
+
+                // 2. Subdirectories: plugins/ as real tree + hard links; other subdirs as NTFS junctions
+                foreach (string srcSub in Directory.GetDirectories(fullRealCfg))
+                {
+                    string name = Path.GetFileName(srcSub);
+                    string dstSub = Path.Combine(fullAccCfg, name);
+
+                    if (string.Equals(name, "plugins", StringComparison.OrdinalIgnoreCase))
+                    {
+                        RemoveJunctionSafely(dstSub);
+                        Directory.CreateDirectory(dstSub);
+
+                        // Two-way discovery: copy any plugin created inside this account back to master plugins/
+                        MergeMissingDirectoryContents(dstSub, srcSub);
+
+                        foreach (string dir in Directory.GetDirectories(srcSub, "*", SearchOption.AllDirectories))
+                        {
+                            string rel = Path.GetRelativePath(srcSub, dir);
+                            string targetSubDir = Path.Combine(dstSub, rel);
+                            RemoveJunctionSafely(targetSubDir);
+                            Directory.CreateDirectory(targetSubDir);
+                        }
+
+                        foreach (string file in Directory.GetFiles(srcSub, "*", SearchOption.AllDirectories))
+                        {
+                            string rel = Path.GetRelativePath(srcSub, file);
+                            string dstFile = Path.Combine(dstSub, rel);
+                            EnsureHardLinkOrCopy(dstFile, file, syncNewerBackToTarget: true);
+                        }
+                    }
+                    else
+                    {
+                        EnsureDirectoryJunction(dstSub, srcSub);
+                    }
+                }
+            }
+            catch { }
+        }
+
         public void EnsureDirectoriesAndEnv(bool force = false)
         {
             if (_envEnsured && !force) return;
@@ -750,7 +929,7 @@ namespace AntigravityHub
                 string mainWorkspaceStorage = Path.Combine(mainAntigravityUser, "workspaceStorage");
                 string mainSnippets = Path.Combine(mainAntigravityUser, "snippets");
 
-                for (int i = 1; i <= 3; i++)
+                for (int i = 1; i <= MaxAccounts; i++)
                 {
                     string accDir = Path.Combine(_config.ProfilesRootDir, $"Account{i}");
                     string homeDir = Path.Combine(accDir, "Home");
@@ -775,10 +954,11 @@ namespace AntigravityHub
                     // while OAuth tokens stay strictly isolated in Account{i}\Home\.gemini\jetski-standalone-oauth-token.
                     EnsureDirectoryJunction(accountAppDataDir, _config.SharedAppDataDir);
 
-                    // 2. Shared Config & Projects NTFS Junction (.gemini/config)
+                    // 2. Real Config Directory with Hard-Linked Plugins & Root Configs (.gemini/config)
+                    // Avoids NTFS Junction along plugins/ path so Go filepath.EvalSymlinks allows custom theme wallpapers.
                     if (Directory.Exists(realConfig))
                     {
-                        EnsureDirectoryJunction(Path.Combine(geminiDir, "config"), realConfig);
+                        SyncRealConfigDirectory(Path.Combine(geminiDir, "config"), realConfig);
                     }
 
                     // 3. Shared Workspace Storage NTFS Junction (User/workspaceStorage)
@@ -813,7 +993,7 @@ namespace AntigravityHub
                     int pid = Convert.ToInt32(obj["ProcessId"]);
                     string cmd = (obj["CommandLine"]?.ToString() ?? "").ToLowerInvariant();
                     int matchedAcc = 0;
-                    for (int id = 1; id <= 3; id++)
+                    for (int id = 1; id <= MaxAccounts; id++)
                     {
                         string profileDir = Path.Combine(_config.ProfilesRootDir, $"Account{id}");
                         if (ContainsProfileArg(cmd, profileDir))
@@ -994,11 +1174,12 @@ namespace AntigravityHub
                 }
 
                 // Group active PIDs by accountId in one pass
-                var pidsByAccount = new Dictionary<int, List<int>> { { 1, new() }, { 2, new() }, { 3, new() } };
+                var pidsByAccount = new Dictionary<int, List<int>>();
+                for (int id = 1; id <= MaxAccounts; id++) pidsByAccount[id] = new();
                 var allAccountPids = new Dictionary<int, int>();
                 foreach (var kvp in _pidToAccountCache)
                 {
-                    if (kvp.Value >= 1 && kvp.Value <= 3 && procById.ContainsKey(kvp.Key))
+                    if (IsValidAccountId(kvp.Value) && procById.ContainsKey(kvp.Key))
                     {
                         pidsByAccount[kvp.Value].Add(kvp.Key);
                         allAccountPids[kvp.Key] = kvp.Value;
@@ -1424,6 +1605,12 @@ namespace AntigravityHub
 
             // Ensure unified shared brain junction so conversation_summaries.db stays 100% live-synced across all accounts
             EnsureDirectoryJunction(Path.Combine(accountHome, ".gemini", "antigravity"), _config.SharedAppDataDir);
+            // Keep .gemini/config plugins hard-linked as real files so custom theme wallpapers resolve cleanly
+            string launchRealConfig = Path.Combine(GetRealUserProfile(), ".gemini", "config");
+            if (Directory.Exists(launchRealConfig))
+            {
+                SyncRealConfigDirectory(Path.Combine(accountHome, ".gemini", "config"), launchRealConfig);
+            }
             psi.EnvironmentVariables["ANTIGRAVITY_APP_DATA_DIR"] = _config.SharedAppDataDir;
             psi.EnvironmentVariables["ANTIGRAVITY_ACCOUNT_ID"] = accountId.ToString();
             psi.EnvironmentVariables["ANTIGRAVITY_AUMID"] = $"Antigravity.Account.{accountId}";
@@ -1646,13 +1833,13 @@ namespace AntigravityHub
             }
             return (true, launched > 0
                 ? $"Launched {launched} Antigravity account instance(s) with independent taskbar AUMIDs"
-                : "All 3 Antigravity accounts are already running");
+                : $"All {MaxAccounts} Antigravity accounts are already running");
         }
 
         public (bool Ok, string Message) TerminateAllInstances()
         {
             int count = 0;
-            for (int id = 1; id <= 3; id++)
+            for (int id = 1; id <= MaxAccounts; id++)
             {
                 if (TerminateInstance(id).Ok) count++;
             }
@@ -1676,7 +1863,7 @@ namespace AntigravityHub
         {
             try
             {
-                EnsureDirectoriesAndEnv();
+                EnsureDirectoriesAndEnv(force: true);
 
                 string roaming = GetRealAppDataRoaming();
                 string mainAntigravityDir = Path.Combine(roaming, "Antigravity");
@@ -1708,7 +1895,7 @@ namespace AntigravityHub
                 }
 
                 int startId = onlyAccountId ?? 1;
-                int endId = onlyAccountId ?? 3;
+                int endId = onlyAccountId ?? MaxAccounts;
 
                 for (int i = startId; i <= endId; i++)
                 {
@@ -1820,7 +2007,7 @@ namespace AntigravityHub
                 }
                 return (true, onlyAccountId.HasValue
                     ? $"Synchronized workspace state for Account {onlyAccountId.Value}"
-                    : "Synchronized projects, workspaceStorage, and UI settings across Accounts 1, 2, and 3");
+                    : "Synchronized projects, workspaceStorage, and UI settings across Accounts 1–4");
             }
             catch (Exception ex)
             {
@@ -1858,7 +2045,7 @@ namespace AntigravityHub
                     _stampedWindows.Clear();
                     DisposeResources();
                     _lastSnapshot = null;
-                    return (true, "Regenerated 3 AUMID .lnk shortcuts & custom badged .ico files");
+                    return (true, $"Regenerated {MaxAccounts} AUMID .lnk shortcuts & custom badged .ico files");
                 }
                 return (false, "Shortcut generator script not found");
             }
@@ -2118,7 +2305,7 @@ for ($i = 0; $i -lt 40; $i++) {{
 Copy-Item -Path ""{sourceRoot}\*"" -Destination ""{installDir}"" -Recurse -Force
 $genScript = Join-Path ""{installDir}"" ""scripts\generate-shortcuts.ps1""
 if (Test-Path $genScript) {{
-    powershell -NoProfile -ExecutionPolicy Bypass -File $genScript -CopyToDesktop:$false | Out-Null
+    powershell -NoProfile -ExecutionPolicy Bypass -File $genScript | Out-Null
 }}
 Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -WorkingDirectory ""{installDir}""
 ";
@@ -2285,9 +2472,9 @@ Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -Wor
             Width = Math.Min(1440, Math.Max(820, workArea.Width - 60));
             Height = Math.Min(880, Math.Max(560, workArea.Height - 60));
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(6, 9, 17);
+            BackColor = Color.FromArgb(10, 12, 16);
             ForeColor = Color.White;
-            Padding = new Padding(2);
+            Padding = new Padding(0);
 
             // Enable Windows 11 Dark Title Bar
             int dark = 1;
@@ -2312,7 +2499,7 @@ Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -Wor
             _notifyIcon = new NotifyIcon
             {
                 Icon = Icon ?? SystemIcons.Application,
-                Text = "Antigravity Multi-Account Hub (3 Accounts)",
+                Text = "Antigravity Multi-Account Hub (4 Accounts)",
                 Visible = true,
                 ContextMenuStrip = _trayMenu
             };
@@ -2329,7 +2516,7 @@ Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -Wor
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,
-                DefaultBackgroundColor = Color.FromArgb(6, 9, 17)
+                DefaultBackgroundColor = Color.FromArgb(10, 12, 16)
             };
             Controls.Add(_webView);
 
@@ -2475,15 +2662,21 @@ Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -Wor
                 case "acc-1-on":
                 case "acc-2-on":
                 case "acc-3-on":
+                case "acc-4-on":
                 case "acc-1-off":
                 case "acc-2-off":
                 case "acc-3-off":
+                case "acc-4-off":
                 {
                     bool on = key.EndsWith("-on");
-                    string num = key.Contains("-1-") ? "1" : key.Contains("-2-") ? "2" : "3";
+                    string num = key.Contains("-1-") ? "1"
+                        : key.Contains("-2-") ? "2"
+                        : key.Contains("-3-") ? "3"
+                        : "4";
                     Color accent = num == "1" ? Color.FromArgb(56, 189, 248)
                         : num == "2" ? Color.FromArgb(167, 139, 250)
-                        : Color.FromArgb(251, 191, 36);
+                        : num == "3" ? Color.FromArgb(251, 191, 36)
+                        : Color.FromArgb(251, 113, 133);
 
                     var rect = new RectangleF(1.5f, 1.5f, 17f, 17f);
                     using var path = new System.Drawing.Drawing2D.GraphicsPath();
@@ -2964,7 +3157,7 @@ Start-Process -FilePath (Join-Path ""{installDir}"" ""AntigravityHub.exe"") -Wor
                         _notifyIcon.ShowBalloonTip(
                             2000,
                             "Antigravity Hub Running in System Tray",
-                            "Right-click the tray icon to monitor or switch Accounts 1, 2, and 3.",
+                            "Right-click the tray icon to monitor or switch Accounts 1, 2, 3, and 4.",
                             ToolTipIcon.Info);
                     }));
                     return new { ok = true, message = "Minimized to Windows System Tray" };

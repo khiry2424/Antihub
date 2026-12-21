@@ -5,69 +5,511 @@
 @layer base {
   :root {
     color-scheme: dark;
+    /* Emil Kowalski / Apple Fluid custom motion curves */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+    /* Frosted Carbon 3-Layer Design Tokens */
+    --canvas: radial-gradient(115% 58% at 50% 0%, #191E28 0%, #0D0F14 55%, #0A0C10 100%);
+    --topbar-bg: rgba(17, 20, 27, 0.94);
+    --tile-bg: linear-gradient(180deg, #1B1F28 0%, #14171F 100%);
+    --tile-bg-hover: linear-gradient(180deg, #212631 0%, #181C25 100%);
+    --tile-bg-running: linear-gradient(180deg, #1F2531 0%, #161A23 100%);
+    --panel-bg: linear-gradient(180deg, #181C24 0%, #13161D 100%);
+    --recessed-bg: #0E1117;
+    --dock-bg: #11141B;
+    --ring: rgba(235, 242, 255, 0.09);
+    --ring-hover: rgba(235, 242, 255, 0.17);
+    --bevel-top: inset 0 1px 0 rgba(255, 255, 255, 0.095);
+    --divider: rgba(235, 242, 255, 0.07);
+    --ink: #F4F6FA;
+    --ink-secondary: #A6B0C2;
+    --ink-tertiary: #8E99AD;
+    --accent: #32C282;
+    --accent-soft: rgba(50, 194, 130, 0.14);
+    --accent-ring: rgba(244, 246, 250, 0.28);
+    --accent-text: #84E6B9;
+    --primary-btn-bg: linear-gradient(180deg, #F6F8FC 0%, #DCE2EC 100%);
+    --primary-btn-hover: linear-gradient(180deg, #FFFFFF 0%, #E8EDF5 100%);
+    --primary-btn-ink: #0B0E14;
+    --primary-btn-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(0, 0, 0, 0.42);
+    --sec-btn-bg: linear-gradient(180deg, #262B37 0%, #1D212B 100%);
+    --sec-btn-hover: linear-gradient(180deg, #2F3544 0%, #232834 100%);
+    --sec-btn-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.38);
+    --danger-bg: linear-gradient(180deg, rgba(224, 82, 82, 0.22) 0%, rgba(190, 56, 56, 0.15) 100%);
+    --danger-hover: linear-gradient(180deg, rgba(232, 92, 92, 0.32) 0%, rgba(202, 66, 66, 0.24) 100%);
+    --danger-ring: rgba(232, 92, 92, 0.44);
+    --danger-ink: #F9B7B7;
+    --meter-cpu: #32C282;
+    --meter-ram: #93B4E8;
+    --top-highlight: linear-gradient(90deg, transparent 8%, rgba(244, 246, 250, 0.55) 50%, transparent 92%);
   }
 
-  body {
-    font-family: 'Plus Jakarta Sans', 'Outfit', system-ui, -apple-system, sans-serif;
-    background-color: #08090d;
-    color: #f1f5f9;
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: #0A0C10;
+    color: var(--ink);
+    font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif;
     user-select: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  ::selection {
+    background: #334155;
+    color: #F8FAFC;
+  }
+
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid #F4F6FA;
+    outline-offset: 2px;
+  }
 }
 
-/* Custom refined pro scrollbar */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Precision themed scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(10, 12, 18, 0.4);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 9999px;
+  background: rgba(235, 242, 255, 0.14);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(235, 242, 255, 0.26);
 }
 
-/* Premium Card & Panel Glass Surfaces */
+/* ================================================================
+   FROSTED CARBON SURFACE & CONTROL PRIMITIVES
+   ================================================================ */
+.carbon-shell {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.carbon-topbar {
+  flex: none;
+  min-height: 54px;
+  padding: 8px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--topbar-bg);
+  border-bottom: 1px solid var(--divider);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.carbon-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #182320 0%, #0E1413 100%);
+  border: 1px solid rgba(50, 194, 130, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.carbon-fleet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--recessed-bg);
+  border: 1px solid var(--divider);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.carbon-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--divider);
+  flex: none;
+}
+
+/* Machined Tactile Buttons (better-ui optical padding + emil press physics) */
+.carbon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline-start: 10px;
+  padding-inline-end: 13px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--sec-btn-bg);
+  box-shadow: 0 0 0 1px var(--ring), var(--sec-btn-bevel);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 120ms var(--ease-out), background 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+
+.carbon-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.carbon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .carbon-btn:hover:not(:disabled) {
+    background: var(--sec-btn-hover);
+    box-shadow: 0 0 0 1px var(--ring-hover), var(--sec-btn-bevel);
+  }
+}
+
+.carbon-btn-primary {
+  background: var(--primary-btn-bg);
+  color: var(--primary-btn-ink);
+  font-weight: 600;
+  box-shadow: var(--primary-btn-bevel);
+}
+
+@media (hover: hover) {
+  .carbon-btn-primary:hover:not(:disabled) {
+    background: var(--primary-btn-hover);
+    box-shadow: var(--primary-btn-bevel);
+  }
+}
+
+.carbon-btn-danger {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  box-shadow: 0 0 0 1px var(--danger-ring), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (hover: hover) {
+  .carbon-btn-danger:hover:not(:disabled) {
+    background: var(--danger-hover);
+    color: #FFDADA;
+    box-shadow: 0 0 0 1px rgba(232, 92, 92, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+.carbon-btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.ico-play {
+  transform: translateX(1px);
+}
+
+/* Concentric Account Tile (14px outer -> 9px telemetry -> 8px buttons) */
+.carbon-tile {
+  position: relative;
+  border-radius: 14px;
+  padding: 14px 16px 13px;
+  background: var(--tile-bg);
+  border: 1px solid transparent;
+  box-shadow: 0 0 0 1px var(--ring), var(--bevel-top), 0 6px 20px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  transition: box-shadow 160ms var(--ease-out), background 160ms ease;
+}
+
+@media (hover: hover) {
+  .carbon-tile:hover {
+    background: var(--tile-bg-hover);
+    box-shadow: 0 0 0 1px var(--ring-hover), var(--bevel-top), 0 10px 24px rgba(0, 0, 0, 0.36);
+  }
+}
+
+.carbon-tile-running {
+  background: var(--tile-bg-running);
+  box-shadow: 0 0 0 1px var(--accent-ring), var(--bevel-top), 0 10px 28px rgba(0, 0, 0, 0.4);
+}
+
+.carbon-tile-running::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: var(--top-highlight);
+  pointer-events: none;
+}
+
+.carbon-keycap {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--recessed-bg);
+  border: 1px solid var(--ring);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.carbon-tile-running .carbon-keycap {
+  background: var(--accent-soft);
+  border-color: rgba(50, 194, 130, 0.45);
+  color: var(--accent-text);
+}
+
+.carbon-telemetry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--recessed-bg);
+  border: 1px solid var(--divider);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+  font-variant-numeric: tabular-nums;
+}
+
+.carbon-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.carbon-fill-cpu {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--meter-cpu);
+  transition: width 240ms var(--ease-out);
+}
+
+.carbon-fill-ram {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--meter-ram);
+  transition: width 240ms var(--ease-out);
+}
+
+.carbon-seg-dock {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--recessed-bg);
+  border: 1px solid var(--divider);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.carbon-seg-btn {
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+
+.carbon-seg-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.carbon-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .carbon-seg-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
+  }
+}
+
+.carbon-panel {
+  border-radius: 14px;
+  padding: 15px 17px;
+  background: var(--panel-bg);
+  border: 1px solid transparent;
+  box-shadow: 0 0 0 1px var(--ring), var(--bevel-top), 0 6px 20px rgba(0, 0, 0, 0.24);
+}
+
+.carbon-drawer {
+  flex: none;
+  background: var(--dock-bg);
+  border-top: 1px solid var(--ring-hover);
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  padding: 0 18px;
+  transition: max-height 240ms var(--ease-drawer), opacity 180ms ease, padding 220ms var(--ease-drawer);
+}
+
+.carbon-drawer.open {
+  max-height: 190px;
+  opacity: 1;
+  padding: 12px 18px;
+}
+
+.carbon-statusbar {
+  flex: none;
+  height: 38px;
+  padding: 0 16px;
+  background: var(--dock-bg);
+  border-top: 1px solid var(--divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.carbon-sb-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+
+.carbon-sb-btn:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) {
+  .carbon-sb-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--ink);
+  }
+}
+
+.carbon-sb-btn[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+  border-color: var(--ring);
+}
+
+/* Adaptive Windowed vs Full-Screen Lower Architecture */
+.carbon-lower-fs {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 210px;
+}
+
+.carbon-lower-win {
+  display: none;
+}
+
+@media (max-width: 1180px), (max-height: 750px) {
+  .carbon-tile {
+    padding: 12px 14px 11px;
+    gap: 10px;
+  }
+
+  .carbon-lower-fs {
+    display: none;
+  }
+
+  .carbon-lower-win {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 108px;
+    border-radius: 12px;
+    padding: 11px 14px;
+    background: var(--panel-bg);
+    border: 1px solid transparent;
+    box-shadow: 0 0 0 1px var(--ring), var(--bevel-top);
+    gap: 7px;
+    overflow: hidden;
+  }
+}
+
+/* Legacy utility aliases kept for SettingsModal / UpdateModal harmony */
 .glass-panel {
-  background: linear-gradient(180deg, rgba(16, 19, 28, 0.75) 0%, rgba(10, 12, 18, 0.85) 100%);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04), 0 8px 30px -6px rgba(0, 0, 0, 0.5);
+  background: var(--panel-bg);
+  border: 1px solid var(--ring);
+  box-shadow: var(--bevel-top), 0 20px 50px rgba(0, 0, 0, 0.65);
 }
 
-.glass-card-hover {
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.glass-card-hover:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 14px 34px -8px rgba(0, 0, 0, 0.65);
-}
-
-/* Sleek pro button */
 .btn-pro {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
-  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--sec-btn-bg);
+  border: 1px solid transparent;
+  box-shadow: 0 0 0 1px var(--ring), var(--sec-btn-bevel);
+  color: var(--ink);
+  transition: transform 120ms var(--ease-out), background 140ms ease, box-shadow 140ms ease;
 }
 
-.btn-pro:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+.btn-pro:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
-.btn-pro:active {
-  transform: scale(0.98);
+@media (hover: hover) {
+  .btn-pro:hover:not(:disabled) {
+    background: var(--sec-btn-hover);
+    box-shadow: 0 0 0 1px var(--ring-hover), var(--sec-btn-bevel);
+  }
 }

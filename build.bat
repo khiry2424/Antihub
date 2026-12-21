@@ -18,7 +18,7 @@ echo  ANTIGRAVITY MULTI-ACCOUNT HUB - AUTOMATED BUILD ^& PACKAGING PIPELINE
 echo ============================================================================
 
 echo.
-echo [1/4] Generating 3 Isolated Profiles, Custom Icons ^& AUMID Shortcuts...
+echo [1/4] Generating 4 Isolated Profiles, Custom Icons ^& AUMID Shortcuts...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\generate-shortcuts.ps1"
 if errorlevel 1 (
     echo [ERROR] Shortcut generation failed.

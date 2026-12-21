@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo ============================================================================
 echo   Antigravity Multi-Account Hub - Initial Setup
-echo   Generating 3 Isolated Profiles, Custom Badged Icons ^& AUMID Shortcuts...
+echo   Generating 4 Isolated Profiles, Custom Badged Icons ^& AUMID Shortcuts...
 echo ============================================================================
 echo.
 

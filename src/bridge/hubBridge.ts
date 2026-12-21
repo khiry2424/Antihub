@@ -183,6 +183,31 @@ let fallbackState: HubStateSnapshot = {
       profileSizeMb: 24.1,
       lastWorkspace: 'C:\\Projects\\Antihub',
     },
+    {
+      id: 4,
+      label: 'Sandbox',
+      badgeText: 'EXTRA',
+      accentColor: 'rose',
+      aumid: 'Antigravity.Account.4',
+      profileDir: 'C:\\Users\\Developer\\AppData\\Roaming\\Antigravity-Profiles\\Account4',
+      shortcutPath:
+        'C:\\Users\\Developer\\AppData\\Roaming\\Antigravity-Profiles\\Shortcuts\\Antigravity - Account 4.lnk',
+      iconPath:
+        'C:\\Users\\Developer\\AppData\\Roaming\\Antigravity-Profiles\\Icons\\Account4.ico',
+      status: 'stopped',
+      pid: null,
+      processCount: 0,
+      cpuPercent: 0.0,
+      memoryMb: 0.0,
+      uptimeSeconds: 0,
+      windowTitle: '',
+      hwnd: null,
+      aumidStamped: true,
+      authInitialized: false,
+      userEmail: null,
+      profileSizeMb: 0,
+      lastWorkspace: 'C:\\Projects\\Antihub',
+    },
   ],
   brain: {
     appDataDir: 'C:\\Users\\Developer\\.gemini\\antigravity',
@@ -231,6 +256,13 @@ let fallbackState: HubStateSnapshot = {
         label: 'Secondary',
         badgeText: 'RESEARCH',
         accentColor: 'amber',
+        defaultWorkspace: 'C:\\Projects\\Antihub',
+      },
+      {
+        id: 4,
+        label: 'Sandbox',
+        badgeText: 'EXTRA',
+        accentColor: 'rose',
         defaultWorkspace: 'C:\\Projects\\Antihub',
       },
     ],
@@ -307,7 +339,7 @@ async function devFallbackInvoke<T>(
         acc.cpuPercent = 2.9;
         acc.memoryMb = 440;
       });
-      return { ok: true, message: 'Launched all 3 accounts' } as unknown as T;
+      return { ok: true, message: 'Launched all 4 accounts' } as unknown as T;
     case 'terminate_all_instances':
       fallbackState.accounts.forEach((acc) => {
         acc.status = 'stopped';
